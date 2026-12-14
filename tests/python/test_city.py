@@ -142,3 +142,25 @@ def test_a_resumed_build_keeps_finished_tiles_and_ignores_partial_ones(tmp_path)
     summary = build_all(area, OsmData(), RoughDem(), tmp_path, resume=True)
     assert kept.read_bytes().endswith(b"marker") and gone.exists() and summary["written"] == 4
     assert read_manifest(tmp_path / "manifest.txt")["tiles"][tuple(map(int, gone.stem.split("_")))][0] == gone.stat().st_size
+
+
+def test_a_city_takes_street_names_from_its_extract_and_nothing_else(tmp_path):
+    osmium = pytest.importorskip("osmium")
+    from streetkit.extract import read_street_names
+    from streetkit.fetch import write_street_names
+    from streetkit.streets import load_names
+
+    path = tmp_path / "x.osm.pbf"
+    with osmium.SimpleWriter(str(path)) as w:
+        w.add_node(osmium.osm.mutable.Node(id=1, location=(-105.0, 40.0)))
+        w.add_node(osmium.osm.mutable.Node(id=2, location=(-105.001, 40.0)))
+        w.add_way(osmium.osm.mutable.Way(id=30, nodes=[1, 2], tags={"highway": "residential", "name": "West Oak Street"}))
+        w.add_way(osmium.osm.mutable.Way(id=31, nodes=[1, 2], tags={"highway": "primary_link", "name": "Mulberry Ramp"}))
+        w.add_way(osmium.osm.mutable.Way(id=32, nodes=[1, 2], tags={"highway": "footway", "name": "Garden Path"}))
+        w.add_way(osmium.osm.mutable.Way(id=33, nodes=[1, 2], tags={"highway": "residential"}))
+        w.add_way(osmium.osm.mutable.Way(id=34, nodes=[1, 2], tags={"building": "yes", "name": "Sample Hall"}))
+    rows = read_street_names(path)
+    assert sorted(rows) == [(30, "West Oak Street"), (31, "Mulberry Ramp")]
+    names = load_names(write_street_names(tmp_path, reversed(rows)))
+    assert names == {"30": "W Oak St", "31": "Mulberry Ramp"}
+    assert (tmp_path / "street-names.csv").read_text().splitlines()[1].startswith("30,")
