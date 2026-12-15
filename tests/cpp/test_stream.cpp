@@ -243,6 +243,74 @@ void testStaged(StrataEngine* e) {
     CHECK(u.tileCount() == 1 && u.meshes() == wholeMeshes);
 }
 
+// A budget that planning has already spent still lets a tile start and take its first step, so tiles never starve.
+void testProgress(StrataEngine* e) {
+    World w;
+    Stream s(e, w.manifest, kStart, config(10), w.source());
+    CHECK(s.update(50, 50, 1, kOneStep));   // nothing in progress, a budget no step fits inside
+    CHECK(s.loading() && s.tileCount() == 0 && w.reads == 1);
+    finish(s, 50, 50);
+    CHECK(s.tileCount() == 1 && !s.loading());
+    // The same one update at a time over a row of tiles: each update moves something forward, until all are in.
+    World row;
+    Stream r(e, row.manifest, kStart, config(250), row.source());
+    int updates = 0;
+    while (r.waiting() > 0 || updates == 0) {
+        CHECK(r.update(centreX(1), kCentreZ, 1, kOneStep));
+        if (++updates > 400) break;
+    }
+    CHECK(updates <= 400 && r.waiting() == 0 && r.tileCount() >= 3);
+}
+
+// The terrain in bands and a big building in pieces make the same tile in more steps and more meshes.
+void testBandsAndPieces(StrataEngine* e) {
+    World w;
+    StreamConfig c = config(10);
+    Stream whole(e, w.manifest, kStart, c, w.source());
+    CHECK(whole.update(50, 50, 1, 0));
+    const int wholeSteps = [&] {
+        World v;
+        Stream t(e, v.manifest, kStart, c, v.source());
+        return 1 + [&] { int n = 0; CHECK(t.update(50, 50, 1, kOneStep)); while (t.loading() && n < 99) { CHECK(t.update(50, 50, 1, kOneStep)); ++n; } return n; }();
+    }();
+
+    World v;
+    c.terrainBands = 3;
+    c.meshChunkTriangles = 4;   // the building's ten triangles: pieces of 4, 4 and 2
+    Stream s(e, v.manifest, kStart, c, v.source());
+    CHECK(s.update(50, 50, 1, kOneStep));
+    int steps = 1;
+    while (s.loading() && steps < 99) {
+        CHECK(s.update(50, 50, 1, kOneStep));
+        ++steps;
+    }
+    CHECK(s.tileCount() == 1 && s.walkable(50, 50));
+    CHECK(steps == wholeSteps + 4 + 2);           // two more bands (a build and an upload each), two more building pieces
+    CHECK(s.meshes() == whole.meshes() + 2 + 2);
+    CHECK(s.solids().inside(50, 50) && s.trees().size() == 3 * 2);
+    for (float x : {5.0f, 33.0f, 50.0f, 71.0f, 95.0f})
+        for (float z : {5.0f, 34.0f, 50.0f, 66.0f, 95.0f}) CHECK(s.groundAt(x, z) == whole.groundAt(x, z));
+    CHECK(s.groundAt(50, 50) > 0.0f);
+}
+
+void testBandsDraw(StrataEngine* e) {
+    // Drawn from above, the cut terrain and building look as the whole ones do.
+    World w;
+    StreamConfig c = config(10);
+    std::vector<uint8_t> flat;
+    {
+        Stream whole(e, w.manifest, kStart, c, w.source());
+        CHECK(whole.update(50, 50, 1, 0));
+        flat = frame(e);
+    }
+    World v;
+    c.terrainBands = 3;
+    c.meshChunkTriangles = 4;
+    Stream s(e, v.manifest, kStart, c, v.source());
+    CHECK(s.update(50, 50, 1, 0));
+    CHECK(frame(e) == flat);
+}
+
 void testMaxLoads(StrataEngine* e) {
     World w;
     Stream s(e, w.manifest, kStart, config(60), w.source());   // from (95, 50): the start tile and the next
@@ -481,6 +549,9 @@ int main() {
     };
     group(testWholeTile);
     group(testStaged);
+    group(testProgress);
+    group(testBandsAndPieces);
+    group(testBandsDraw);
     group(testMaxLoads);
     group(testAbandon);
     group(testTrees);
