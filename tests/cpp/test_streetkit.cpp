@@ -11,6 +11,7 @@
 #include "places.h"
 #include "night.h"
 #include "streaming.h"
+#include "terrain_mesh.h"
 #include "tile.h"
 #include "walker.h"
 
@@ -86,6 +87,70 @@ static streetkit::Tile squareTile() {
     t.footprints.push_back({{8, 8, 12, 8, 12, 12, 8, 12}});
     t.trees.push_back({4, 0, 4, 9, 3, 0, 1, 0});
     return t;
+}
+
+// A terrain cut into bands is the same ground as one mesh: same vertices and normals, every quad once, no seam.
+static void testTerrainBands() {
+    streetkit::Tile t;
+    t.samples = 11;
+    t.cell = 2;
+    t.heights.resize(13 * 13);
+    for (size_t i = 0; i < t.heights.size(); ++i) t.heights[i] = std::sin(static_cast<float>(i) * 0.7f) * 3;
+    t.colors.resize(11 * 11 * 3);
+    for (size_t i = 0; i < t.colors.size(); ++i) t.colors[i] = static_cast<uint8_t>(i * 7);
+    float linear[256];
+    for (int i = 0; i < 256; ++i) linear[i] = static_cast<float>(i) / 255.0f;
+
+    const auto whole = streetkit::buildTerrainBand(t, linear, 5, 9, 0, 10);
+    CHECK(whole.pos.size() == 11 * 11 * 3 && whole.idx.size() == 10 * 10 * 6);
+    for (int bands : {1, 2, 3, 4, 10, 40}) {
+        const auto rows = streetkit::terrainBandRows(t.samples, bands);
+        CHECK(rows.front() == 0 && rows.back() == 10 && static_cast<int>(rows.size()) == std::min(bands, 10) + 1);
+        std::vector<float> pos, nrm, col;
+        size_t triangles = 0;
+        for (size_t b = 0; b + 1 < rows.size(); ++b) {
+            CHECK(rows[b + 1] > rows[b]);
+            const auto d = streetkit::buildTerrainBand(t, linear, 5, 9, rows[b], rows[b + 1]);
+            const size_t verts = d.pos.size() / 3;
+            for (uint32_t i : d.idx) CHECK(i < verts);   // a band's indices stay inside the band
+            triangles += d.idx.size() / 3;
+            const size_t skip = b == 0 ? 0 : 11 * 3;     // the row it shares with the band before
+            pos.insert(pos.end(), d.pos.begin() + static_cast<std::ptrdiff_t>(skip), d.pos.end());
+            nrm.insert(nrm.end(), d.nrm.begin() + static_cast<std::ptrdiff_t>(skip), d.nrm.end());
+            col.insert(col.end(), d.col.begin() + static_cast<std::ptrdiff_t>(skip), d.col.end());
+        }
+        CHECK(pos == whole.pos && nrm == whole.nrm && col == whole.col);
+        CHECK(triangles == whole.idx.size() / 3);
+    }
+    CHECK(streetkit::terrainBandRows(1, 4).size() == 2);   // a tile too small to cut stays whole
+}
+
+// A building mesh cut into pieces holds the same triangles, each with its own vertices.
+static void testMeshChunks() {
+    streetkit::TileMesh m;
+    m.kind = 0;
+    for (int i = 0; i < 6; ++i) {   // six vertices in a strip: four triangles sharing vertices
+        m.positions.insert(m.positions.end(), {static_cast<float>(i), static_cast<float>(i % 2), 0.0f});
+        m.normals.insert(m.normals.end(), {0, 127, 0, static_cast<int8_t>(i)});
+        m.colors.insert(m.colors.end(), {static_cast<uint8_t>(i * 10), 1, 2, 255});
+    }
+    m.indices = {0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4};
+    std::vector<uint32_t> remap;
+    size_t triangles = 0;
+    for (size_t first = 0; first < 4; first += 3) {
+        const auto c = streetkit::meshChunk(m, first, 3, remap);
+        const size_t verts = c.positions.size() / 3;
+        CHECK(c.normals.size() == verts * 4 && c.colors.size() == verts * 4);
+        triangles += c.indices.size() / 3;
+        for (size_t t = 0; t < c.indices.size() / 3; ++t) {
+            for (size_t k = 0; k < 3; ++k) {   // each corner is the vertex it was
+                const uint32_t was = m.indices[(first + t) * 3 + k], now = c.indices[t * 3 + k];
+                CHECK(now < verts && c.positions[now * 3] == m.positions[was * 3] && c.colors[now * 4] == m.colors[was * 4]);
+            }
+        }
+    }
+    CHECK(triangles == 4);
+    CHECK(streetkit::meshChunk(m, 0, 3, remap).positions.size() == 5 * 3);   // 3 triangles use 5 of the 6 vertices
 }
 
 static void testWalking() {
@@ -594,6 +659,8 @@ int main(int argc, char** argv) {
     testFindTiles();
     testOverview();
     testPacing();
+    testTerrainBands();
+    testMeshChunks();
     testStreaming();
     testWalking();
     testFiles();

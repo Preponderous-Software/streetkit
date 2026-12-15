@@ -15,6 +15,7 @@
 #include "night.h"
 #include "streaming.h"
 #include "strata/strata.h"
+#include "terrain_mesh.h"
 #include "tile.h"
 #include "walker.h"
 
@@ -72,8 +73,9 @@ public:
         int count = 0;
         waiting_ = static_cast<int>(plan.load.size());
         auto spent = [&] { return budgetMs > 0 && msSince(begun) >= budgetMs; };
-        bool stopped = false;
+        bool stopped = false, worked = false;   // worked: a step ran in this update, so the budget may end it
         auto work = [&](const TileKey& k) {
+            worked = true;
             const TileFetch got = load(k, [&] { return spent(); });
             if (got == TileFetch::Failed) return false;
             if (got == TileFetch::Ready) {
@@ -88,7 +90,7 @@ public:
         for (const TileKey& k : plan.load) {
             if (count >= maxLoads || stopped) break;
             if (tiles_.count(k) != 0) continue;   // the one just finished
-            if (spent()) break;
+            if (worked && spent()) break;   // planning and unloading may use the whole budget: a tile still gets its first step
             if (!work(k)) return false;
         }
         return true;
@@ -194,46 +196,6 @@ private:
         return true;
     }
 
-    // The terrain mesh in Strata's layout; building it and handing it over are separate steps, each a few milliseconds.
-    struct TerrainData {
-        std::vector<float> pos, nrm, col;
-        std::vector<uint32_t> idx;
-    };
-
-    TerrainData buildTerrain(const Loaded& l, float ox, float oz) const {
-        const Tile& t = l.tile;
-        const int n = t.samples;
-        const size_t count = static_cast<size_t>(n) * static_cast<size_t>(n);
-        TerrainData d;
-        d.pos.resize(count * 3);
-        d.nrm.resize(count * 3);
-        d.col.resize(count * 3);
-        std::vector<float>&pos = d.pos, &nrm = d.nrm, &col = d.col;
-        for (int r = 0; r < n; ++r) {
-            for (int c = 0; c < n; ++c) {
-                const size_t i = (static_cast<size_t>(r) * static_cast<size_t>(n) + static_cast<size_t>(c)) * 3;
-                pos[i] = ox + static_cast<float>(c) * t.cell;
-                pos[i + 1] = t.height(c, r);
-                pos[i + 2] = oz + static_cast<float>(r) * t.cell;
-                const float dx = t.height(c - 1, r) - t.height(c + 1, r), dz = t.height(c, r - 1) - t.height(c, r + 1);
-                const float up = 2 * t.cell, len = std::sqrt(dx * dx + up * up + dz * dz);
-                nrm[i] = dx / len;
-                nrm[i + 1] = up / len;
-                nrm[i + 2] = dz / len;
-                for (int k = 0; k < 3; ++k) col[i + static_cast<size_t>(k)] = linear_[t.colors[i + static_cast<size_t>(k)]];
-            }
-        }
-        std::vector<uint32_t>& idx = d.idx;
-        idx.reserve(static_cast<size_t>(n - 1) * static_cast<size_t>(n - 1) * 6);
-        for (int r = 0; r + 1 < n; ++r) {
-            for (int c = 0; c + 1 < n; ++c) {
-                const uint32_t a = static_cast<uint32_t>(r * n + c), b = a + 1, d = a + static_cast<uint32_t>(n), e = d + 1;
-                idx.insert(idx.end(), {a, d, b, b, d, e});
-            }
-        }
-        return d;
-    }
-
     bool addTerrain(const TerrainData& d, Loaded& l) {
         StrataMesh mesh{};
         mesh.positions = d.pos.data();
@@ -296,8 +258,10 @@ private:
 
     // A tile's lit windows and lamp pools, while its buildings are still in memory. The four meshes of every tile still
     // to come fit Strata's limit first, so on a map too big to hold in six meshes a tile, the nearest tiles get these.
+    int terrainBands() const { return std::max(1, config_.terrainBands); }
+
     bool nightFits() const {
-        constexpr int kTileMeshes = 4, kNightMeshes = 2;
+        const int kTileMeshes = 3 + terrainBands(), kNightMeshes = 2;
         const int most = std::min(config_.maxTiles, static_cast<int>(m_.tiles.size())), others = std::max(0, most - tileCount() - 1);
         return meshCount_ + kNightMeshes + others * kTileMeshes <= STRATA_MAX_MESHES;
     }
@@ -323,7 +287,16 @@ private:
         size_t next = 0;
         bool night = false;
         TerrainData terrain;   // between its two steps
+        std::vector<int> rows; // the vertex rows the terrain bands are cut at
+        size_t band = 0;       // the band in progress
+        size_t tri = 0;        // the next triangle of a big building mesh sent in pieces
     };
+
+    // The terrain in Strata's layout, a band of rows at a time (terrain_mesh.h): building a band and handing it over
+    // are separate steps, each a few milliseconds.
+    TerrainData buildTerrain(const Pending& p) const {
+        return buildTerrainBand(p.l.tile, linear_, p.ox, p.oz, p.rows[p.band], p.rows[p.band + 1]);
+    }
 
     // Converts one building mesh to Strata's layout and uploads it.
     bool addBuilding(const TileMesh& m, float ox, float oz, Loaded& l) {
@@ -352,6 +325,26 @@ private:
         return add(mesh, l);
     }
 
+    // Uploads the next mesh of the tile, or the next piece of it when it is big and there are meshes to spare.
+    bool addBuildingPiece(Pending& p) {
+        const TileMesh& m = p.l.tile.meshes[p.next];
+        const size_t triangles = m.indices.size() / 3, piece = static_cast<size_t>(std::max(0, config_.meshChunkTriangles));
+        if (p.tri == 0 && (piece == 0 || triangles <= piece || !roomFor(static_cast<int>((triangles + piece - 1) / piece) - 1))) {
+            ++p.next;
+            return addBuilding(m, p.ox, p.oz, p.l);   // whole
+        }
+        const TileMesh part = meshChunk(m, p.tri, piece, remap_);
+        p.tri += piece;
+        if (p.tri >= triangles) ++p.next, p.tri = 0;
+        return addBuilding(part, p.ox, p.oz, p.l);
+    }
+
+    // Whether `extra` more meshes than a tile usually has fit, with every tile still to come given its share.
+    bool roomFor(int extra) const {
+        const int most = std::min(config_.maxTiles, static_cast<int>(m_.tiles.size())), others = std::max(0, most - tileCount() - 1);
+        return meshCount_ + extra + 2 + others * (3 + terrainBands()) + 8 <= STRATA_MAX_MESHES;
+    }
+
     // Does the next step of the tile in progress. Returns false when Strata refuses something.
     bool step(Pending& p) {
         const auto t0 = Clock::now();
@@ -360,18 +353,19 @@ private:
         switch (p.stage) {
         case Pending::Terrain:
             spent = &times_.terrain;
-            p.terrain = buildTerrain(p.l, p.ox, p.oz);
+            p.terrain = buildTerrain(p);
             p.stage = Pending::TerrainUpload;
             break;
         case Pending::TerrainUpload:
             spent = &times_.terrain;
             ok = addTerrain(p.terrain, p.l);
             p.terrain = TerrainData{};
-            p.stage = p.l.tile.meshes.empty() ? Pending::Solids : Pending::Meshes;
+            if (++p.band + 1 < p.rows.size()) p.stage = Pending::Terrain;   // the next band
+            else p.stage = p.l.tile.meshes.empty() ? Pending::Solids : Pending::Meshes;
             break;
         case Pending::Meshes:
-            ok = addBuilding(p.l.tile.meshes[p.next], p.ox, p.oz, p.l);
-            if (++p.next >= p.l.tile.meshes.size()) p.stage = Pending::Solids, p.next = 0;
+            ok = addBuildingPiece(p);
+            if (p.next >= p.l.tile.meshes.size()) p.stage = Pending::Solids, p.next = 0;
             break;
         case Pending::Solids:
             spent = &times_.solids;
@@ -437,6 +431,7 @@ private:
             if (got != TileFetch::Ready) return got;
             readMs_ += msSince(t0);
             sliceMs_ += msSince(t0);
+            p.rows = terrainBandRows(p.l.tile.samples, config_.terrainBands);
             p.ox = offsetX(k);
             p.oz = offsetZ(k);
             pending_ = std::move(p);
@@ -522,6 +517,7 @@ private:
     double readMs_ = 0, uploadMs_ = 0, worstLoadMs_ = 0, worstStepMs_ = 0, sliceMs_ = 0;
     StageTimes times_;
     std::optional<Pending> pending_;
+    std::vector<uint32_t> remap_;
     std::vector<float> scratchPos_, scratchNrm_, scratchCol_;
 };
 
