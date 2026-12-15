@@ -95,6 +95,16 @@ def fetch(area: Area, raw: Path) -> None:
     (raw / "SOURCES.json").write_text(json.dumps(sources, indent=1) + "\n")
 
 
+def write_street_names(raw: Path, rows) -> Path:
+    """street-names.csv: (way id, name) rows, sorted by id."""
+    path = raw / "street-names.csv"
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(["way", "name"])
+        writer.writerows(sorted(rows))
+    return path
+
+
 def fetch_street_names(area: Area, raw: Path) -> Path:
     """Writes street-names.csv: the id and name of each public road on the map, and nothing else about it."""
     w, s, e, n = area.bounds()
@@ -111,16 +121,11 @@ def fetch_street_names(area: Area, raw: Path) -> Path:
             with urllib.request.urlopen(req, timeout=90) as r:
                 ways = json.load(r)["elements"]
             break
-        except OSError as failure:
+        except (OSError, ValueError) as failure:  # a busy server can answer with an HTML error page, not JSON
             print(f"{host}: {failure}")
     if ways is None:
         raise RuntimeError("no Overpass server answered")
-    path = raw / "street-names.csv"
-    rows = sorted((w["id"], w["tags"]["name"]) for w in ways)
-    with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(["way", "name"])
-        writer.writerows(rows)
+    path = write_street_names(raw, ((w["id"], w["tags"]["name"]) for w in ways))
     sources = json.loads((raw / "SOURCES.json").read_text())
     sources[path.name] = {"url": host, "sha256": sha256(path), "bytes": path.stat().st_size}
     (raw / "SOURCES.json").write_text(json.dumps(sources, indent=1) + "\n")

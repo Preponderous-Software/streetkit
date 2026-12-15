@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from .context import load_overrides
-from .fetch import boundary_rings, fetch, fetch_city, fetch_street_names, sha256, verify, verify_city
+from .fetch import boundary_rings, fetch, fetch_city, fetch_street_names, sha256, verify, verify_city, write_street_names
 from .geo import Area, utm_to_lonlat
 from .osm import parse
 from .sanitize import sanitize
@@ -48,7 +48,12 @@ def main(argv=None) -> int:
         fetch_city(area, args.raw, args.sources) if city else fetch(area, args.fetched)
         return 0
     if args.command == "names":
-        print(f"wrote {fetch_street_names(area, args.raw)}")
+        if city:  # from the pinned extract: a whole city is too much to ask of the public Overpass servers
+            from .extract import read_street_names
+
+            print(f"wrote {write_street_names(args.raw, read_street_names(args.raw / 'region.osm.pbf'))}")
+        else:
+            print(f"wrote {fetch_street_names(area, args.raw)}")
         return 0
     if args.command == "sanitize":
         out = args.raw / "osm-sample.osm"

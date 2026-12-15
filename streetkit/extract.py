@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .osm import OsmData, assemble
+from .streets import ROADS
 from .sanitize import KEEP_TAGS as SAMPLE_TAGS
 
 KEEP_TAGS = SAMPLE_TAGS | {"service"}   # the same tags a committed sample keeps
@@ -47,3 +48,21 @@ def read_extract(path: Path, west: float, south: float, east: float, north: floa
     relations = {rid: ([("way" if t == "w" else t, ref, role) for t, ref, role in members], tags)
                  for rid, (members, tags) in relations.items()}
     return assemble(nodes, node_tags, ways, relations)
+
+
+def read_street_names(path: Path) -> list:
+    """(way id, name) for each named public road in the extract, and nothing else about it. The extract is pinned,
+    so this is the same every time, where the Overpass servers that serve a sample are often busy or down."""
+    import osmium
+
+    roads = set(ROADS) | {f"{r}_link" for r in ROADS}
+    rows = []
+
+    class Reader(osmium.SimpleHandler):
+        def way(self, w):
+            name = w.tags.get("name")
+            if name and w.tags.get("highway") in roads:
+                rows.append((w.id, name))
+
+    Reader().apply_file(str(path))
+    return rows
