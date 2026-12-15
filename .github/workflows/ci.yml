@@ -22,7 +22,14 @@ jobs:
         run: uv run --python 3.12 --extra city pytest -q   # city: the extract reader too
       - name: Fixture tiles
         run: uv run --python 3.12 python tests/make_fixture.py build/fixture
+      - name: Headless GL (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
       - name: C++
+        env:
+          # The Stream tests need a headless Strata surface: Mesa's llvmpipe over EGL on Linux. The Windows runner has no
+          # GL, so there the test skips itself (CTest: Skipped); on Linux a missing surface is a failure.
+          STREETKIT_REQUIRE_GL: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel

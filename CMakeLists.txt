@@ -26,3 +26,29 @@ if(STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   endif()
   add_test(NAME units COMMAND test_streetkit ${CMAKE_CURRENT_BINARY_DIR}/fixture)
 endif()
+
+# Stream (tile_stream.h) draws, so its tests need Strata and a headless surface: Strata is fetched here, pinned in
+# tests/strata.ref, only to build them. On a machine with no GL the test skips itself (exit 77).
+option(STREETKIT_BUILD_STREAM_TESTS "Build the Stream tests, which fetch Strata" ${STREETKIT_BUILD_TESTS})
+if(STREETKIT_BUILD_STREAM_TESTS AND STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
+  include(FetchContent)
+  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/strata.ref" _strata_ref)
+  string(STRIP "${_strata_ref}" _strata_ref)
+  set(STRATA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(STRATA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+  set(STRATA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(STRATA_WITH_USD OFF CACHE BOOL "" FORCE)
+  set(STRATA_WITH_SDL OFF CACHE BOOL "" FORCE)   # headless only: no window, no SDL
+  FetchContent_Declare(strata
+    GIT_REPOSITORY https://github.com/Preponderous-Software/strata.git
+    GIT_TAG ${_strata_ref})
+  FetchContent_MakeAvailable(strata)
+  add_executable(test_stream tests/cpp/test_stream.cpp)
+  target_link_libraries(test_stream PRIVATE streetkit strata::static)
+  if(NOT MSVC)
+    target_compile_options(test_stream PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME stream COMMAND test_stream)
+  set_tests_properties(stream PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
+endif()
