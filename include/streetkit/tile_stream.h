@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -55,23 +56,40 @@ public:
         return {static_cast<int>(std::floor(east(x) / m_.tileSize)), static_cast<int>(std::floor(north(z) / m_.tileSize))};
     }
 
-    // Applies the plan for a position, loading at most maxLoads tiles.
-    bool update(float x, float z, int maxLoads) {
+    // Applies the plan for a position, starting at most maxLoads tiles. A tile is uploaded in steps (the terrain, each
+    // building, the night meshes), and an update stops starting steps once it has spent `budgetMs` (negative: the
+    // config's uploadBudgetMs; 0: no limit, so a tile is whole when update returns). The tile in progress is not in
+    // the stream until its last step: nothing walks on, collides with or draws half of it, and waiting() still counts it.
+    bool update(float x, float z, int maxLoads, double budgetMs = -1) {
+        if (budgetMs < 0) budgetMs = config_.uploadBudgetMs;
+        const auto begun = Clock::now();
         std::set<TileKey> loaded;
         for (const auto& t : tiles_) loaded.insert(t.first);
         const StreamPlan plan =
             planStreaming(m_.tiles, loaded, east(x), north(z), m_.tileSize, config_);
         for (const TileKey& k : plan.unload) drop(k);
+        if (pending_ && std::find(plan.load.begin(), plan.load.end(), pending_->key) == plan.load.end()) abandon();
         int count = 0;
         waiting_ = static_cast<int>(plan.load.size());
-        for (const TileKey& k : plan.load) {
-            if (count >= maxLoads) break;
-            const TileFetch got = load(k);
+        auto spent = [&] { return budgetMs > 0 && msSince(begun) >= budgetMs; };
+        bool stopped = false;
+        auto work = [&](const TileKey& k) {
+            const TileFetch got = load(k, [&] { return spent(); });
             if (got == TileFetch::Failed) return false;
             if (got == TileFetch::Ready) {
                 ++count;
                 --waiting_;
+            } else if (pending_) {
+                stopped = true;   // out of time part way through a tile
             }
+            return true;
+        };
+        if (pending_ && !work(pending_->key)) return false;   // finish what was started first, whatever maxLoads (it only limits new ones)
+        for (const TileKey& k : plan.load) {
+            if (count >= maxLoads || stopped) break;
+            if (tiles_.count(k) != 0) continue;   // the one just finished
+            if (spent()) break;
+            if (!work(k)) return false;
         }
         return true;
     }
@@ -80,6 +98,7 @@ public:
     void restart(StrataEngine* engine) {
         engine_ = engine;
         tiles_.clear();
+        pending_.reset();
         solids_ = Solids{};
         trees_.clear();
         meshCount_ = 0;
@@ -151,12 +170,19 @@ public:
     int unloads() const { return unloads_; }
     double readMs() const { return readMs_; }
     double uploadMs() const { return uploadMs_; }
+    // The most one update spent on tile work (the read and every step it ran): what a frame can be made to wait.
     double worstLoadMs() const { return worstLoadMs_; }
+    double worstStepMs() const { return worstStepMs_; }   // the longest single step: the least a budget can promise
+    bool loading() const { return pending_.has_value(); }
+    // Where uploading time went, summed over every tile, in milliseconds.
+    struct StageTimes { double terrain = 0, meshes = 0, solids = 0, night = 0, trees = 0, finish = 0; };
+    const StageTimes& stageTimes() const { return times_; }
 
 private:
     struct Loaded {
         Tile tile;
         std::vector<uint32_t> ids, night;  // every mesh, and those that are only for the dark
+        size_t treeBegin = 0, treeCount = 0;   // its range of Stream::trees_
     };
 
     bool add(const StrataMesh& mesh, Loaded& l) {
@@ -168,11 +194,21 @@ private:
         return true;
     }
 
-    bool addTerrain(Loaded& l, float ox, float oz) {
+    // The terrain mesh in Strata's layout; building it and handing it over are separate steps, each a few milliseconds.
+    struct TerrainData {
+        std::vector<float> pos, nrm, col;
+        std::vector<uint32_t> idx;
+    };
+
+    TerrainData buildTerrain(const Loaded& l, float ox, float oz) const {
         const Tile& t = l.tile;
         const int n = t.samples;
         const size_t count = static_cast<size_t>(n) * static_cast<size_t>(n);
-        std::vector<float> pos(count * 3), nrm(count * 3), col(count * 3);
+        TerrainData d;
+        d.pos.resize(count * 3);
+        d.nrm.resize(count * 3);
+        d.col.resize(count * 3);
+        std::vector<float>&pos = d.pos, &nrm = d.nrm, &col = d.col;
         for (int r = 0; r < n; ++r) {
             for (int c = 0; c < n; ++c) {
                 const size_t i = (static_cast<size_t>(r) * static_cast<size_t>(n) + static_cast<size_t>(c)) * 3;
@@ -187,7 +223,7 @@ private:
                 for (int k = 0; k < 3; ++k) col[i + static_cast<size_t>(k)] = linear_[t.colors[i + static_cast<size_t>(k)]];
             }
         }
-        std::vector<uint32_t> idx;
+        std::vector<uint32_t>& idx = d.idx;
         idx.reserve(static_cast<size_t>(n - 1) * static_cast<size_t>(n - 1) * 6);
         for (int r = 0; r + 1 < n; ++r) {
             for (int c = 0; c + 1 < n; ++c) {
@@ -195,13 +231,17 @@ private:
                 idx.insert(idx.end(), {a, d, b, b, d, e});
             }
         }
+        return d;
+    }
+
+    bool addTerrain(const TerrainData& d, Loaded& l) {
         StrataMesh mesh{};
-        mesh.positions = pos.data();
-        mesh.normals = nrm.data();
-        mesh.colors = col.data();
-        mesh.indices = idx.data();
-        mesh.vertex_count = static_cast<int32_t>(count);
-        mesh.index_count = static_cast<int32_t>(idx.size());
+        mesh.positions = d.pos.data();
+        mesh.normals = d.nrm.data();
+        mesh.colors = d.col.data();
+        mesh.indices = d.idx.data();
+        mesh.vertex_count = static_cast<int32_t>(d.pos.size() / 3);
+        mesh.index_count = static_cast<int32_t>(d.idx.size());
         return add(mesh, l);
     }
 
@@ -256,13 +296,13 @@ private:
 
     // A tile's lit windows and lamp pools, while its buildings are still in memory. The four meshes of every tile still
     // to come fit Strata's limit first, so on a map too big to hold in six meshes a tile, the nearest tiles get these.
-    bool addNight(Loaded& l, TileKey k, float ox, float oz) {
+    bool nightFits() const {
         constexpr int kTileMeshes = 4, kNightMeshes = 2;
         const int most = std::min(config_.maxTiles, static_cast<int>(m_.tiles.size())), others = std::max(0, most - tileCount() - 1);
-        if (meshCount_ + kNightMeshes + others * kTileMeshes > STRATA_MAX_MESHES) return true;
-        if (!poolTexture_ && !writeNightTextures(true)) return false;
-        for (const TileMesh& m : l.tile.meshes)
-            if (m.kind == 0 && !addGlow(litWindows(m, ox, oz), windowTexture_, l)) return false;
+        return meshCount_ + kNightMeshes + others * kTileMeshes <= STRATA_MAX_MESHES;
+    }
+
+    bool addPools(Loaded& l, TileKey k, float ox, float oz) {
         GlowMesh pools;
         const float size = m_.tileSize;
         auto ground = [&](float x, float z) { return l.tile.heightAt(std::clamp(x - ox, 0.0f, size), std::clamp(z - oz, 0.0f, size)); };
@@ -273,51 +313,158 @@ private:
         return addGlow(pools, poolTexture_, l);
     }
 
-    TileFetch load(TileKey k) {
-        const auto t0 = Clock::now();
+    // One tile on its way in. Its steps run in order: the terrain, each building mesh, the solids, each building's lit
+    // windows, the lamp pools, and then it is let in.
+    struct Pending {
+        TileKey key;
         Loaded l;
-        std::string err;
-        const TileFetch got = source_(k, l.tile, &err);
-        if (got == TileFetch::Failed) std::fprintf(stderr, "streetkit: %s\n", err.c_str());
-        if (got != TileFetch::Ready) return got;
-        const double read = msSince(t0);
-        const auto t1 = Clock::now();
-        const float ox = offsetX(k), oz = offsetZ(k);
-        if (!addTerrain(l, ox, oz)) return TileFetch::Failed;
-        for (const TileMesh& m : l.tile.meshes) {
-            const size_t count = m.positions.size() / 3;
-            std::vector<float> pos(m.positions), nrm(count * 3), col(count * 3);
-            for (size_t i = 0; i < count; ++i) {
-                pos[i * 3] += ox;
-                pos[i * 3 + 2] += oz;
-                for (size_t c = 0; c < 3; ++c) {
-                    nrm[i * 3 + c] = static_cast<float>(m.normals[i * 4 + c]) / 127.0f;
-                    col[i * 3 + c] = linear_[m.colors[i * 4 + c]];
-                }
+        float ox = 0, oz = 0;
+        enum Stage { Terrain, TerrainUpload, Meshes, Solids, Windows, Pools, Finish } stage = Terrain;
+        size_t next = 0;
+        bool night = false;
+        TerrainData terrain;   // between its two steps
+    };
+
+    // Converts one building mesh to Strata's layout and uploads it.
+    bool addBuilding(const TileMesh& m, float ox, float oz, Loaded& l) {
+        const size_t count = m.positions.size() / 3;
+        std::vector<float>& pos = scratchPos_;
+        std::vector<float>& nrm = scratchNrm_;
+        std::vector<float>& col = scratchCol_;
+        pos.assign(m.positions.begin(), m.positions.end());
+        nrm.resize(count * 3);
+        col.resize(count * 3);
+        for (size_t i = 0; i < count; ++i) {
+            pos[i * 3] += ox;
+            pos[i * 3 + 2] += oz;
+            for (size_t c = 0; c < 3; ++c) {
+                nrm[i * 3 + c] = static_cast<float>(m.normals[i * 4 + c]) / 127.0f;
+                col[i * 3 + c] = linear_[m.colors[i * 4 + c]];
             }
-            StrataMesh mesh{};
-            mesh.positions = pos.data();
-            mesh.normals = nrm.data();
-            mesh.colors = col.data();
-            mesh.indices = m.indices.data();
-            mesh.vertex_count = static_cast<int32_t>(count);
-            mesh.index_count = static_cast<int32_t>(m.indices.size());
-            if (!add(mesh, l)) return TileFetch::Failed;
         }
-        solids_.add(l.tile, ox, oz);
-        if (!addNight(l, k, ox, oz)) return TileFetch::Failed;
+        StrataMesh mesh{};
+        mesh.positions = pos.data();
+        mesh.normals = nrm.data();
+        mesh.colors = col.data();
+        mesh.indices = m.indices.data();
+        mesh.vertex_count = static_cast<int32_t>(count);
+        mesh.index_count = static_cast<int32_t>(m.indices.size());
+        return add(mesh, l);
+    }
+
+    // Does the next step of the tile in progress. Returns false when Strata refuses something.
+    bool step(Pending& p) {
+        const auto t0 = Clock::now();
+        double* spent = &times_.meshes;
+        bool ok = true;
+        switch (p.stage) {
+        case Pending::Terrain:
+            spent = &times_.terrain;
+            p.terrain = buildTerrain(p.l, p.ox, p.oz);
+            p.stage = Pending::TerrainUpload;
+            break;
+        case Pending::TerrainUpload:
+            spent = &times_.terrain;
+            ok = addTerrain(p.terrain, p.l);
+            p.terrain = TerrainData{};
+            p.stage = p.l.tile.meshes.empty() ? Pending::Solids : Pending::Meshes;
+            break;
+        case Pending::Meshes:
+            ok = addBuilding(p.l.tile.meshes[p.next], p.ox, p.oz, p.l);
+            if (++p.next >= p.l.tile.meshes.size()) p.stage = Pending::Solids, p.next = 0;
+            break;
+        case Pending::Solids:
+            spent = &times_.solids;
+            solids_.add(p.l.tile, p.ox, p.oz);
+            p.night = nightFits();
+            p.stage = p.night ? Pending::Windows : Pending::Finish;
+            if (p.night && !poolTexture_) ok = writeNightTextures(true);
+            break;
+        case Pending::Windows: {
+            spent = &times_.night;
+            while (p.next < p.l.tile.meshes.size() && p.l.tile.meshes[p.next].kind != 0) ++p.next;   // the next building
+            if (p.next < p.l.tile.meshes.size()) {
+                const TileMesh& m = p.l.tile.meshes[p.next++];
+                ok = addGlow(litWindows(m, p.ox, p.oz), windowTexture_, p.l);
+            }
+            if (p.next >= p.l.tile.meshes.size()) p.stage = Pending::Pools;
+            break;
+        }
+        case Pending::Pools:
+            spent = &times_.night;
+            ok = addPools(p.l, p.key, p.ox, p.oz);
+            p.stage = Pending::Finish;
+            break;
+        case Pending::Finish:
+            finish(p);
+            spent = &times_.finish;
+            break;
+        }
+        *spent += msSince(t0);
+        return ok;
+    }
+
+    void finish(Pending& p) {
         // The GPU has these now; heights, outlines and trees are what stays useful.
-        std::vector<TileMesh>().swap(l.tile.meshes);
-        std::vector<uint8_t>().swap(l.tile.colors);
-        std::vector<Footprint>().swap(l.tile.footprints);
-        tiles_[k] = std::move(l);
-        rebuildTrees();
-        const double upload = msSince(t1);
-        readMs_ += read;
-        uploadMs_ += upload;
-        worstLoadMs_ = std::max(worstLoadMs_, read + upload);
-        ++loads_;
-        return TileFetch::Ready;
+        std::vector<TileMesh>().swap(p.l.tile.meshes);
+        std::vector<uint8_t>().swap(p.l.tile.colors);
+        std::vector<Footprint>().swap(p.l.tile.footprints);
+        for (uint32_t id : p.l.night) moveNight(id);   // the dusk may have come while it was on its way
+        const TileKey k = p.key;
+        Loaded& in = tiles_[k] = std::move(p.l);
+        addTrees(k, in);
+    }
+
+    // Undoes a tile that was left part way, because the walker turned away from it.
+    void abandon() {
+        for (uint32_t id : pending_->l.ids) {
+            check(strata_remove_mesh(engine_, id), "remove mesh");
+            --meshCount_;
+        }
+        if (pending_->stage > Pending::Solids) solids_.remove(pending_->key);
+        pending_.reset();
+    }
+
+    // Reads a tile (or carries on with the one begun) and runs its steps until it is in or `spent` says to stop.
+    TileFetch load(TileKey k, const std::function<bool()>& spent) {
+        if (!pending_) {
+            const auto t0 = Clock::now();
+            Pending p;
+            p.key = k;
+            std::string err;
+            const TileFetch got = source_(k, p.l.tile, &err);
+            if (got == TileFetch::Failed) std::fprintf(stderr, "streetkit: %s\n", err.c_str());
+            if (got != TileFetch::Ready) return got;
+            readMs_ += msSince(t0);
+            sliceMs_ += msSince(t0);
+            p.ox = offsetX(k);
+            p.oz = offsetZ(k);
+            pending_ = std::move(p);
+        }
+        for (;;) {
+            const auto t0 = Clock::now();
+            const bool last = pending_->stage == Pending::Finish;
+            if (!step(*pending_)) {
+                pending_.reset();   // what it uploaded stays counted; a refused mesh ends the run anyway
+                return TileFetch::Failed;
+            }
+            const double ms = msSince(t0);
+            uploadMs_ += ms;
+            sliceMs_ += ms;
+            worstStepMs_ = std::max(worstStepMs_, ms);
+            if (last) {
+                pending_.reset();
+                ++loads_;
+                worstLoadMs_ = std::max(worstLoadMs_, sliceMs_);
+                sliceMs_ = 0;
+                return TileFetch::Ready;
+            }
+            if (spent()) {
+                worstLoadMs_ = std::max(worstLoadMs_, sliceMs_);
+                sliceMs_ = 0;
+                return TileFetch::Pending;
+            }
+        }
     }
 
     void drop(TileKey k) {
@@ -328,23 +475,34 @@ private:
             --meshCount_;
         }
         solids_.remove(k);
+        removeTrees(t->second);
         tiles_.erase(t);
         ++unloads_;
-        rebuildTrees();
     }
 
-    void rebuildTrees() {
-        trees_.clear();
-        for (const auto& entry : tiles_) {
-            const float ox = offsetX(entry.first), oz = offsetZ(entry.first);
-            for (const Tree& t : entry.second.tile.trees) {
-                const float trunk = t.height * 0.45f, crown = t.height * 0.7f;
-                trees_.push_back({STRATA_PRIMITIVE_CYLINDER, {t.x + ox, t.y + trunk * 0.5f, t.z + oz},
-                                  {kTrunkRadius, trunk * 0.5f, kTrunkRadius}, {0.105f, 0.065f, 0.034f, 1}});
-                trees_.push_back({STRATA_PRIMITIVE_SPHERE, {t.x + ox, t.y + t.height - crown * 0.5f, t.z + oz},
-                                  {t.crown * 2, crown, t.crown * 2}, {t.r, t.g, t.b, 1}});   // a sphere is 1 across
-            }
+    // A tile's trees are kept as the items they draw as, one range of trees_ a tile, in the order the tiles came in.
+    void addTrees(TileKey k, Loaded& l) {
+        const auto t0 = Clock::now();
+        const float ox = offsetX(k), oz = offsetZ(k);
+        l.treeBegin = trees_.size();
+        trees_.reserve(trees_.size() + l.tile.trees.size() * 2);
+        for (const Tree& t : l.tile.trees) {
+            const float trunk = t.height * 0.45f, crown = t.height * 0.7f;
+            trees_.push_back({STRATA_PRIMITIVE_CYLINDER, {t.x + ox, t.y + trunk * 0.5f, t.z + oz},
+                              {kTrunkRadius, trunk * 0.5f, kTrunkRadius}, {0.105f, 0.065f, 0.034f, 1}});
+            trees_.push_back({STRATA_PRIMITIVE_SPHERE, {t.x + ox, t.y + t.height - crown * 0.5f, t.z + oz},
+                              {t.crown * 2, crown, t.crown * 2}, {t.r, t.g, t.b, 1}});   // a sphere is 1 across
         }
+        l.treeCount = trees_.size() - l.treeBegin;
+        times_.trees += msSince(t0);
+    }
+
+    void removeTrees(const Loaded& l) {
+        const auto t0 = Clock::now();
+        trees_.erase(trees_.begin() + static_cast<std::ptrdiff_t>(l.treeBegin), trees_.begin() + static_cast<std::ptrdiff_t>(l.treeBegin + l.treeCount));
+        for (auto& entry : tiles_)
+            if (entry.second.treeBegin > l.treeBegin) entry.second.treeBegin -= l.treeCount;
+        times_.trees += msSince(t0);
     }
 
     StrataEngine* engine_;
@@ -361,7 +519,10 @@ private:
     const Overview* overview_ = nullptr;
     int nightStep_ = 0;
     int waiting_ = 0, meshCount_ = 0, peakMeshes_ = 0, loads_ = 0, unloads_ = 0;
-    double readMs_ = 0, uploadMs_ = 0, worstLoadMs_ = 0;
+    double readMs_ = 0, uploadMs_ = 0, worstLoadMs_ = 0, worstStepMs_ = 0, sliceMs_ = 0;
+    StageTimes times_;
+    std::optional<Pending> pending_;
+    std::vector<float> scratchPos_, scratchNrm_, scratchCol_;
 };
 
 
