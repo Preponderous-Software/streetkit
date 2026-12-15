@@ -468,7 +468,8 @@ int main() {
     }
     if (!have) {
         std::fprintf(stderr, "test_stream: no headless Strata surface here (%s)\n", strata_last_error());
-        if (std::getenv("STREETKIT_REQUIRE_GL")) return 1;
+        const char* require = std::getenv("STREETKIT_REQUIRE_GL");   // set but empty counts as not set
+        if (require && *require) return 1;
         std::fprintf(stderr, "test_stream: skipped\n");
         return 77;
     }
