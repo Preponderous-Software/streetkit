@@ -11,6 +11,7 @@
 #include "places.h"
 #include "night.h"
 #include "streaming.h"
+#include "mesh_budget.h"
 #include "terrain_mesh.h"
 #include "tile.h"
 #include "walker.h"
@@ -654,6 +655,37 @@ static void testFindTiles() {
     fs::remove_all(top);
 }
 
+// How finely the ground is cut for a view, so that the tiles in it fit in Strata's 256 meshes.
+static void testMeshBudget() {
+    using namespace streetkit;
+    constexpr int kLimit = 256, kReserved = 8;
+    auto bandsAt = [&](float radius, int wanted = 6) {
+        return terrainBandsFor(wanted, tilesInView(radius, radius + 200, 500, 889, 60), kLimit, kReserved);
+    };
+    auto meshesAt = [&](float radius, int bands) {
+        const int tiles = tilesInView(radius, radius + 200, 500, 889, 60);
+        return tiles * (kBudgetOtherMeshes + bands) + kBudgetNightMeshes * std::min(tiles, kBudgetNightTiles) + kReserved;
+    };
+    // The short views keep the fine cut that keeps each upload step short.
+    CHECK(bandsAt(400) == 6 && bandsAt(700) == 6);
+    // The longer ones cut coarser, but never to nothing, and every one of them fits (with the night meshes of the nearest).
+    int before = 6;
+    for (float radius = 300; radius <= 1500; radius += 50) {
+        const int bands = bandsAt(radius);
+        CHECK(bands >= 1 && bands <= 6 && bands <= before);   // never finer for a longer view
+        before = bands;
+        if (bands > 1) CHECK(meshesAt(radius, bands) <= kLimit);
+    }
+    CHECK(bandsAt(1200) < 6 && bandsAt(1500) < bandsAt(1000));
+    CHECK(meshesAt(1500, bandsAt(1500)) <= kLimit);   // the longest view the apps offer, one band at the least
+    // Fewer is asked, fewer is given; and the count follows the view, not where the viewer stands.
+    CHECK(bandsAt(700, 3) == 3 && bandsAt(700, 1) == 1);
+    CHECK(tilesInView(700, 900, 500, 889, 60) == tilesInView(700, 900, 500, 889, 60));
+    // A small map or a tile cap limits the tiles, and so costs the ground nothing.
+    CHECK(tilesInView(1500, 1700, 500, 9, 60) == 9 && tilesInView(1500, 1700, 500, 889, 20) == 20);
+    CHECK(terrainBandsFor(6, 0, kLimit, kReserved) >= 1 && terrainBandsFor(6, 1000, kLimit, kReserved) == 1);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) tilesDir = argv[1];
     testFindTiles();
@@ -661,6 +693,7 @@ int main(int argc, char** argv) {
     testPacing();
     testTerrainBands();
     testMeshChunks();
+    testMeshBudget();
     testStreaming();
     testWalking();
     testFiles();

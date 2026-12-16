@@ -7,6 +7,7 @@
 #include <set>
 #include <vector>
 
+#include "mesh_budget.h"
 #include "tile.h"
 
 namespace streetkit {
@@ -15,7 +16,9 @@ struct StreamConfig {
     float loadRadius = 700;    // a tile this close to the viewer gets loaded
     float unloadRadius = 900;  // and stays until it is this far, so walking along an edge does not thrash
     int maxTiles = 60;         // four meshes a tile, and Strata holds STRATA_MAX_MESHES (256)
-    int terrainBands = 1;      // a tile's terrain goes up in this many meshes, one per step; each takes a mesh of Strata's limit
+    int terrainBands = 1;      // a tile's terrain goes up in at most this many meshes, one per step; each takes a mesh of Strata's limit,
+                               // so a view with many tiles gets fewer (mesh_budget.h) and Stream::bandsInView() says how many
+    int reservedMeshes = 8;    // of Strata's meshes, kept free for the host's own and for what the plan misjudged
     int meshChunkTriangles = 0; // a building mesh with more triangles goes up in pieces of this many, one per step (0: whole); needs spare meshes
     double uploadBudgetMs = 0; // milliseconds of a tile's upload one update() may spend, in steps of one mesh; 0 = a whole tile
 };
