@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <optional>
@@ -12,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "mesh_budget.h"
 #include "night.h"
 #include "streaming.h"
 #include "strata/strata.h"
@@ -43,6 +45,7 @@ public:
     Stream(StrataEngine* engine, const Manifest& m, TileKey origin, StreamConfig c, TileSource source)
         : engine_(engine), m_(m), origin_(origin), config_(c), source_(std::move(source)) {
         for (int i = 0; i < 256; ++i) linear_[i] = linearOf(static_cast<uint8_t>(i));
+        planView();
         for (const Lamp& l : placeLamps(m_.streets)) {  // roads run on past the map's edge
             const double tile = m_.tileSize;
             if (m_.has({static_cast<int>(std::floor(l.east / tile)), static_cast<int>(std::floor(l.north / tile))})) lamps_.push_back(l);
@@ -88,7 +91,7 @@ public:
         };
         if (pending_ && !work(pending_->key)) return false;   // finish what was started first, whatever maxLoads (it only limits new ones)
         for (const TileKey& k : plan.load) {
-            if (count >= maxLoads || stopped) break;
+            if (count >= maxLoads || stopped || blocked_) break;   // blocked: no room for the next tile until one unloads
             if (tiles_.count(k) != 0) continue;   // the one just finished
             if (worked && spent()) break;   // planning and unloading may use the whole budget: a tile still gets its first step
             if (!work(k)) return false;
@@ -104,6 +107,7 @@ public:
         solids_ = Solids{};
         trees_.clear();
         meshCount_ = 0;
+        blocked_ = refused_ = false;
         poolTexture_ = windowTexture_ = 0;
         if (overview_) showOverview(*overview_);   // nothing survives a lost context, the terrain included
     }
@@ -131,6 +135,8 @@ public:
     void setLoadRadius(float radius) {
         config_.loadRadius = radius;
         config_.unloadRadius = radius + 200;
+        planView();
+        blocked_ = false;   // a shorter view may have room again
     }
 
     bool walkable(float x, float z) const { return tiles_.count(keyAt(x, z)) != 0; }
@@ -163,6 +169,15 @@ public:
         return !poolTexture_ || writeNightTextures(false);
     }
     int meshes() const { return meshCount_; }
+    int tileMeshes(TileKey k) const { const auto t = tiles_.find(k); return t == tiles_.end() ? 0 : static_cast<int>(t->second.ids.size()); }
+    // The pieces each new tile's ground is cut into: as many as were asked for (StreamConfig::terrainBands) that the tiles
+    // of the view leave room for. It depends on the view alone, so it is the same for every tile and does not change as
+    // the walker moves; it changes only with the view radius, and tiles already in keep the cut they came in with.
+    int bandsInView() const { return viewBands_; }
+    int tilesInViewMax() const { return viewTiles_; }
+    // True while a tile is waiting for room: Strata's meshes are used up (or nearly) by the tiles held, whatever the plan
+    // allowed for. Loading goes on when a tile unloads. What is held keeps drawing.
+    bool meshLimitReached() const { return blocked_; }
     int peakMeshes() const { return peakMeshes_; }
     int tileCount() const { return static_cast<int>(tiles_.size()); }
     int waiting() const { return waiting_; }
@@ -187,9 +202,17 @@ private:
         size_t treeBegin = 0, treeCount = 0;   // its range of Stream::trees_
     };
 
+    // Strata says so when its meshes are all used (the host may have some the stream does not count).
+    static bool isMeshLimit() { return std::strstr(strata_last_error(), "STRATA_MAX_MESHES") != nullptr; }
+
     bool add(const StrataMesh& mesh, Loaded& l) {
         uint32_t id = 0;
-        if (!check(strata_add_mesh(engine_, &mesh, &id), "mesh")) return false;
+        const StrataStatus st = strata_add_mesh(engine_, &mesh, &id);
+        if (st != STRATA_OK) {
+            refused_ = isMeshLimit();
+            if (!refused_) check(st, "mesh");
+            return false;
+        }
         l.ids.push_back(id);
         ++meshCount_;
         peakMeshes_ = std::max(peakMeshes_, meshCount_);
@@ -247,7 +270,12 @@ private:
         mesh.texture = texture;
         mesh.flags = STRATA_MESH_UNLIT | STRATA_MESH_TRANSLUCENT;
         uint32_t id = 0;
-        if (!check(strata_add_textured_mesh(engine_, &mesh, &id), "night mesh")) return false;
+        const StrataStatus st = strata_add_textured_mesh(engine_, &mesh, &id);
+        if (st != STRATA_OK) {
+            refused_ = isMeshLimit();
+            if (!refused_) check(st, "night mesh");
+            return false;
+        }
         l.ids.push_back(id);
         l.night.push_back(id);
         if (nightStep_ == 0) moveNight(id);
@@ -258,12 +286,16 @@ private:
 
     // A tile's lit windows and lamp pools, while its buildings are still in memory. The four meshes of every tile still
     // to come fit Strata's limit first, so on a map too big to hold in six meshes a tile, the nearest tiles get these.
-    int terrainBands() const { return std::max(1, config_.terrainBands); }
+    void planView() {
+        viewTiles_ = tilesInView(config_.loadRadius, config_.unloadRadius, m_.tileSize, static_cast<int>(m_.tiles.size()), config_.maxTiles);
+        viewBands_ = terrainBandsFor(config_.terrainBands, viewTiles_, STRATA_MAX_MESHES, config_.reservedMeshes);
+    }
+
+    // The meshes the tiles of the view still to come will take, each with the ground cut as planned.
+    int meshesToCome() const { return std::max(0, viewTiles_ - tileCount() - 1) * (kBudgetOtherMeshes + viewBands_); }
 
     bool nightFits() const {
-        const int kTileMeshes = 3 + terrainBands(), kNightMeshes = 2;
-        const int most = std::min(config_.maxTiles, static_cast<int>(m_.tiles.size())), others = std::max(0, most - tileCount() - 1);
-        return meshCount_ + kNightMeshes + others * kTileMeshes <= STRATA_MAX_MESHES;
+        return meshCount_ + kBudgetNightMeshes + meshesToCome() + config_.reservedMeshes <= STRATA_MAX_MESHES;
     }
 
     bool addPools(Loaded& l, TileKey k, float ox, float oz) {
@@ -341,8 +373,8 @@ private:
 
     // Whether `extra` more meshes than a tile usually has fit, with every tile still to come given its share.
     bool roomFor(int extra) const {
-        const int most = std::min(config_.maxTiles, static_cast<int>(m_.tiles.size())), others = std::max(0, most - tileCount() - 1);
-        return meshCount_ + extra + 2 + others * (3 + terrainBands()) + 8 <= STRATA_MAX_MESHES;
+        const int night = kBudgetNightMeshes * std::max(1, kBudgetNightTiles - tileCount());   // the nearest tiles' lights come before spare pieces
+        return meshCount_ + extra + night + meshesToCome() + config_.reservedMeshes <= STRATA_MAX_MESHES;
     }
 
     // Does the next step of the tile in progress. Returns false when Strata refuses something.
@@ -417,6 +449,7 @@ private:
         }
         if (pending_->stage > Pending::Solids) solids_.remove(pending_->key);
         pending_.reset();
+        blocked_ = false;
     }
 
     // Reads a tile (or carries on with the one begun) and runs its steps until it is in or `spent` says to stop.
@@ -431,7 +464,14 @@ private:
             if (got != TileFetch::Ready) return got;
             readMs_ += msSince(t0);
             sliceMs_ += msSince(t0);
-            p.rows = terrainBandRows(p.l.tile.samples, config_.terrainBands);
+            // The ground is cut as the view plans, or coarser if the tiles held already take more than planned; when not even
+            // one piece and the buildings fit, the tile waits for a tile to unload rather than fail half way.
+            const int room = STRATA_MAX_MESHES - config_.reservedMeshes - meshCount_ - static_cast<int>(p.l.tile.meshes.size());
+            if (room < 1) {
+                blocked_ = true;
+                return TileFetch::Pending;
+            }
+            p.rows = terrainBandRows(p.l.tile.samples, std::min(viewBands_, room));
             p.ox = offsetX(k);
             p.oz = offsetZ(k);
             pending_ = std::move(p);
@@ -440,6 +480,12 @@ private:
             const auto t0 = Clock::now();
             const bool last = pending_->stage == Pending::Finish;
             if (!step(*pending_)) {
+                if (refused_) {   // no mesh left, the host's own taking some: undo the tile and wait for room
+                    refused_ = false;
+                    abandon();
+                    blocked_ = true;
+                    return TileFetch::Pending;
+                }
                 pending_.reset();   // what it uploaded stays counted; a refused mesh ends the run anyway
                 return TileFetch::Failed;
             }
@@ -473,6 +519,7 @@ private:
         removeTrees(t->second);
         tiles_.erase(t);
         ++unloads_;
+        blocked_ = false;   // there is room again
     }
 
     // A tile's trees are kept as the items they draw as, one range of trees_ a tile, in the order the tiles came in.
@@ -513,6 +560,8 @@ private:
     uint32_t poolTexture_ = 0, windowTexture_ = 0;
     const Overview* overview_ = nullptr;
     int nightStep_ = 0;
+    int viewBands_ = 1, viewTiles_ = 1;   // the plan for the view (see planView)
+    bool blocked_ = false, refused_ = false;   // a tile waits for room; Strata just refused a mesh for want of room
     int waiting_ = 0, meshCount_ = 0, peakMeshes_ = 0, loads_ = 0, unloads_ = 0;
     double readMs_ = 0, uploadMs_ = 0, worstLoadMs_ = 0, worstStepMs_ = 0, sliceMs_ = 0;
     StageTimes times_;

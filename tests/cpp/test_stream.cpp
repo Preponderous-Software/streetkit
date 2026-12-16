@@ -39,12 +39,12 @@ void busyWait(double ms) {
 }
 
 // A tile 100 m across: a ramp for ground, one 20 m building in the middle, and `trees` trees along its south edge.
-Tile makeTile(TileKey key, int trees) {
+Tile makeTile(TileKey key, int trees, int buildings = 1, int samples = 4) {
     Tile t;
     t.key = key;
     t.size = kSize;
-    t.samples = 4;
-    t.cell = kSize / 3;
+    t.samples = samples;
+    t.cell = kSize / static_cast<float>(samples - 1);
     for (int r = -1; r <= t.samples; ++r)
         for (int c = -1; c <= t.samples; ++c) t.heights.push_back(static_cast<float>(c + 1) * 0.5f);
     t.colors.assign(static_cast<size_t>(t.samples * t.samples * 3), 120);
@@ -65,6 +65,7 @@ Tile makeTile(TileKey key, int trees) {
     face({{hi, 0, hi}, {lo, 0, hi}, {lo, top, hi}, {hi, top, hi}}, 0, 0, 127);
     face({{lo, 0, hi}, {lo, 0, lo}, {lo, top, lo}, {lo, top, hi}}, -127, 0, 0);
     face({{lo, top, lo}, {hi, top, lo}, {hi, top, hi}, {lo, top, hi}}, 0, 127, 0);
+    for (int i = 1; i < buildings; ++i) t.meshes.push_back(m);   // the same box again: more meshes, nothing else changes
     t.meshes.push_back(std::move(m));
     t.footprints.push_back({{lo, lo, hi, lo, hi, hi, lo, hi}});
     for (int i = 0; i < trees; ++i) t.trees.push_back({5.0f + 8.0f * static_cast<float>(i), 0, 95, 9, 3, 0.1f, 0.5f, 0.1f});
@@ -78,17 +79,19 @@ struct World {
     std::map<TileKey, TileFetch> answer;          // what the source says for a tile, when not Ready
     double readMs = 0;                            // how long a read takes
     int reads = 0;                                // calls that were Ready
+    int buildings = 1;                            // building meshes in each tile
+    int samples = 4;                              // ground samples along a tile: a tile cannot be cut into more bands than it has rows
 
-    explicit World(int treesPerTile = 3) {
+    explicit World(int treesPerTile = 3, int tiles = kTiles) {
         manifest.tileSize = kSize;
-        for (int i = 0; i < kTiles; ++i) {
+        for (int i = 0; i < tiles; ++i) {
             manifest.tiles.push_back({i, 0});
             trees[{i, 0}] = treesPerTile + i;     // every tile has its own number
         }
         manifest.streets.addName(0, "Main Street");
         StreetRoad r;
         r.street = 0;
-        r.en = {0, 20, kSize * kTiles, 20};       // north = 20: z = 80 in the start tile
+        r.en = {0, 20, kSize * static_cast<float>(tiles), 20};       // north = 20: z = 80 in the start tile
         manifest.streets.roads.push_back(r);
     }
 
@@ -101,7 +104,7 @@ struct World {
             }
             busyWait(readMs);
             ++reads;
-            out = makeTile(k, trees[k]);
+            out = makeTile(k, trees[k], buildings, samples);
             return TileFetch::Ready;
         };
     }
@@ -525,6 +528,163 @@ void testNight() {
     CHECK(frame(e) == nightRef.first);
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// Strata holds 256 meshes. A view that wants more tiles than fit with the ground cut finely cuts it more coarsely, and
+// one that is full anyway keeps what it has: it must not fail, and it must not stop drawing.
+
+constexpr int kMeshLimit = STRATA_MAX_MESHES;
+
+// Updates one position until nothing waits or the stream stops growing, at most `most` times. False if an update failed.
+bool settle(Stream& s, float x, float z, int most = 4000) {
+    for (int n = 0; n < most; ++n) {
+        if (!s.update(x, z, 4, 0)) return false;
+        if (s.waiting() == 0 && !s.loading()) return true;
+    }
+    return true;
+}
+
+void testWideViewFits(StrataEngine* e) {
+    // 60 tiles in a row in view at once, each wanting 6 bands of ground: 60 x 7 meshes would be 420.
+    World w(2, 60);
+    w.samples = 8;
+    StreamConfig c = config(6000);
+    c.terrainBands = 6;
+    Stream s(e, w.manifest, kStart, c, w.source());
+    CHECK(settle(s, 50, 50));
+    CHECK(s.tileCount() == 60);
+    CHECK(s.peakMeshes() <= kMeshLimit - 8);   // room is left over for the host
+    CHECK(!s.meshLimitReached());              // a view that was planned to fit never gets there
+    CHECK(s.bandsInView() >= 1 && s.bandsInView() < 6);
+    for (int i = 0; i < 60; ++i) CHECK(s.tileMeshes({i, 0}) >= 2);
+    // And at night as well: the lit windows and pools take two more a tile where there is room, and never more than that.
+    CHECK(s.setNightLevel(1));
+    CHECK(s.meshes() <= kMeshLimit - 8);
+}
+
+void testNightFitsToo(StrataEngine* e) {
+    World w(2, 40);
+    w.samples = 8;
+    StreamConfig c = config(4000);
+    c.terrainBands = 6;
+    Stream s(e, w.manifest, kStart, c, w.source());
+    CHECK(s.setNightLevel(1));
+    CHECK(settle(s, 50, 50));
+    CHECK(s.tileCount() == 40 && s.meshes() <= kMeshLimit - 8);
+    CHECK(s.tileMeshes({0, 0}) > s.tileMeshes({39, 0}) - 1);   // the nearest tiles keep their night meshes
+}
+
+void testShortViewKeepsItsBands(StrataEngine* e) {
+    // A short view still cuts the ground as finely as asked: that is what keeps each upload step short.
+    World w(2, 10);
+    w.samples = 8;
+    StreamConfig c = config(250);
+    c.terrainBands = 6;
+    Stream s(e, w.manifest, kStart, c, w.source());
+    CHECK(s.bandsInView() == 6);
+    CHECK(settle(s, 250, 50));
+    CHECK(s.tileCount() >= 3 && s.bandsInView() == 6);
+    for (int i = 0; i < 3; ++i) CHECK(s.tileMeshes({i, 0}) >= 6 + 1);
+}
+
+void testBandsStayPut(StrataEngine* e) {
+    // Walking along the row, every tile is cut the same way, and the number does not change on the way.
+    World w(2, 30);
+    w.samples = 8;
+    StreamConfig c = config(1200);
+    c.unloadRadius = 1400;
+    c.terrainBands = 6;
+    Stream s(e, w.manifest, kStart, c, w.source());
+    const int bands = s.bandsInView();
+    CHECK(bands >= 1);
+    std::vector<int> seen;
+    for (int step = 0; step < 29 * 4; ++step) {
+        const float x = 50 + static_cast<float>(step) * 25;
+        CHECK(s.update(x, 50, 2, 0));
+        CHECK(s.bandsInView() == bands);
+        CHECK(s.meshes() <= kMeshLimit - 8);
+    }
+    CHECK(s.unloads() > 0);
+    int sizes = -1;
+    for (int i = 0; i < 30; ++i) {
+        const int m = s.tileMeshes({i, 0});
+        if (m == 0) continue;
+        if (sizes < 0) sizes = m;
+        CHECK(m == sizes);   // night meshes aside (every tile here has them), all alike
+    }
+}
+
+void testFullKeepsDrawing(StrataEngine* e) {
+    // Tiles of 60 buildings each: no plan for the ground can make six of them fit. The stream keeps what it holds and
+    // says so, rather than failing, and the nearest tiles are the ones it holds.
+    World w(2, 10);
+    w.samples = 8;
+    w.buildings = 60;
+    StreamConfig c = config(500);
+    c.terrainBands = 6;
+    Stream s(e, w.manifest, kStart, c, w.source());
+    bool ok = true;
+    for (int n = 0; n < 200 && ok; ++n) ok = s.update(50, 50, 4, 0);
+    CHECK(ok);
+    CHECK(s.tileCount() >= 2 && s.tileCount() < 6);
+    CHECK(s.meshes() <= kMeshLimit - 8);
+    CHECK(s.meshLimitReached());
+    CHECK(s.walkable(50, 50) && s.walkable(150, 50));
+    // It stops reading tiles it cannot hold, rather than reading one every frame to throw it away.
+    const int reads = w.reads;
+    for (int n = 0; n < 20; ++n) CHECK(s.update(50, 50, 4, 0));
+    CHECK(w.reads == reads);
+    // Walking on frees the far ones, and the ones ahead come in.
+    const float far = centreX(9);
+    for (int n = 0; n < 200; ++n) CHECK(s.update(far, 50, 4, 0));
+    CHECK(s.walkable(far, 50) && s.meshes() <= kMeshLimit - 8);
+}
+
+void testHostMeshesTakeRoom(StrataEngine* e) {
+    // The host has meshes of its own that the stream knows nothing of: Strata refuses a mesh before the stream's own
+    // count is full. That is not a failure either.
+    constexpr int kHostMeshes = 190;
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 0, 1}, nrm[9] = {0, 1, 0, 0, 1, 0, 0, 1, 0}, col[9] = {1, 1, 1, 1, 1, 1, 1, 1, 1};
+    const uint32_t idx[3] = {0, 1, 2};
+    StrataMesh m{};
+    m.positions = pos;
+    m.normals = nrm;
+    m.colors = col;
+    m.indices = idx;
+    m.vertex_count = 3;
+    m.index_count = 3;
+    for (int i = 0; i < kHostMeshes; ++i) {
+        uint32_t id = 0;
+        CHECK(strata_add_mesh(e, &m, &id) == STRATA_OK);
+    }
+    World w(2, 20);
+    w.samples = 8;
+    StreamConfig c = config(2000);
+    c.terrainBands = 6;
+    Stream s(e, w.manifest, kStart, c, w.source());
+    bool ok = true;
+    for (int n = 0; n < 300 && ok; ++n) ok = s.update(50, 50, 4, 0);
+    CHECK(ok);
+    CHECK(s.tileCount() >= 3 && s.tileCount() < 20);
+    CHECK(s.meshLimitReached());
+    CHECK(s.walkable(50, 50));
+    CHECK(frame(e).size() == 64 * 64 * 4);   // and the scene still draws
+}
+
+void testPiecesTakeOnlySpare(StrataEngine* e) {
+    // Building meshes cut in pieces use spare meshes only: a wide view still fits, with its night meshes, and tiles near
+    // the viewer have their lights.
+    World w(2, 40);
+    w.samples = 8;
+    StreamConfig c = config(4000);
+    c.terrainBands = 6;
+    c.meshChunkTriangles = 4;   // each box (ten triangles) in three pieces if there is room
+    Stream s(e, w.manifest, kStart, c, w.source());
+    CHECK(settle(s, 50, 50));
+    CHECK(s.tileCount() == 40 && s.meshes() <= kMeshLimit - 8 && !s.meshLimitReached());
+    CHECK(s.tileMeshes({0, 0}) > s.tileMeshes({39, 0}));   // the first tiles, with room to spare, were cut finer
+}
+
 }  // namespace
 
 int main() {
@@ -557,6 +717,13 @@ int main() {
     group(testTrees);
     group(testPendingAndFailed);
     group(testRestart);
+    group(testWideViewFits);
+    group(testNightFitsToo);
+    group(testShortViewKeepsItsBands);
+    group(testBandsStayPut);
+    group(testFullKeepsDrawing);
+    group(testHostMeshesTakeRoom);
+    group(testPiecesTakeOnlySpare);
     testNight();
     if (failures) {
         std::fprintf(stderr, "test_stream: %d check(s) failed\n", failures);
