@@ -25,6 +25,9 @@ if(STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_compile_options(test_streetkit PRIVATE -Wall -Wextra)
   endif()
   add_test(NAME units COMMAND test_streetkit ${CMAKE_CURRENT_BINARY_DIR}/fixture)
+  add_executable(test_transit tests/cpp/test_transit.cpp)
+  target_link_libraries(test_transit PRIVATE streetkit)
+  add_test(NAME transit COMMAND test_transit)
 endif()
 
 # Stream (tile_stream.h) draws, so its tests need Strata and a headless surface: Strata is fetched here, pinned in
