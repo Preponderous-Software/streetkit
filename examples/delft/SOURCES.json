@@ -1,0 +1,36 @@
+{
+ "osm-0-0.osm": {
+  "url": "https://api.openstreetmap.org/api/0.6/map?bbox=4.346842,52.009400,4.356041,52.014869",
+  "sha256": "4ce7f8f007e2c51a5da06075a571d7db5bd589d97cb39aacc195e83ca5506c79",
+  "bytes": 7191154
+ },
+ "osm-0-1.osm": {
+  "url": "https://api.openstreetmap.org/api/0.6/map?bbox=4.354125,52.009316,4.363324,52.014785",
+  "sha256": "1aacb968d5451dd21eee3b13d47613e194c641bbc46d4e4b3cd270968325a7e8",
+  "bytes": 7354381
+ },
+ "osm-1-0.osm": {
+  "url": "https://api.openstreetmap.org/api/0.6/map?bbox=4.346977,52.013894,4.356177,52.019363",
+  "sha256": "310cb24112217124d10c063ef79036e99dddd33dd42b6df41a35e22f61a42803",
+  "bytes": 4872429
+ },
+ "osm-1-1.osm": {
+  "url": "https://api.openstreetmap.org/api/0.6/map?bbox=4.354260,52.013810,4.363461,52.019279",
+  "sha256": "f73b66ec7d5636dce5ff99c7099942f03485bc35264c71d7176a9234b458e7c3",
+  "bytes": 4919486
+ },
+ "dem-ahn.tif": {
+  "url": "https://service.pdok.nl/rws/ahn/wcs/v1_0?service=WCS&version=2.0.1&request=GetCoverage&coverageid=dtm_05m&format=image%2Ftiff&subset=x%2883627%2C84676%29&subset=y%28447310%2C448359%29",
+  "sha256": "76ab5945fdfd9b0a2369b159173640173a9465ed1a3b088d818d47df31091472",
+  "bytes": 465278
+ },
+ "osm-sample.osm": {
+  "sha256": "692824f4a406a8c2af8dd8dc64e6b2ed95a2222fd82bd6e34c69871d0c6f45c3",
+  "bytes": 5175252
+ },
+ "lidar-ndsm.tif": {
+  "url": "https://geotiles.citg.tudelft.nl/AHN4_T/37EN1_09.LAZ https://geotiles.citg.tudelft.nl/AHN4_T/37EN1_10.LAZ https://geotiles.citg.tudelft.nl/AHN4_T/37EN1_14.LAZ https://geotiles.citg.tudelft.nl/AHN4_T/37EN1_15.LAZ",
+  "sha256": "6a20ccba3d68a8be89eb8eeed77b2927ffad761959788885e4475e0044f35139",
+  "bytes": 1919036
+ }
+}

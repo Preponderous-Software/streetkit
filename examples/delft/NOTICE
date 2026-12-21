@@ -1,0 +1,16 @@
+Delft reference world: where the data comes from. Nothing below is committed; build.sh downloads it, and SOURCES.json
+pins what the numbers in docs/BENCHMARK.md were measured on.
+
+OpenStreetMap: (c) OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright
+  Building footprints in the Netherlands largely come from the BAG register.
+
+AHN (Actueel Hoogtebestand Nederland), AHN4 point cloud and terrain model: Rijkswaterstaat and the Dutch water
+  authorities, CC0 1.0 (public domain). Points via the TU Delft geotiles mirror https://geotiles.citg.tudelft.nl,
+  terrain model via PDOK's WCS https://service.pdok.nl/rws/ahn/wcs/v1_0.
+
+3DBAG (benchmark only, tools/bench_3dbag.py): 3D BAG by tudelft3d and 3DGI, CC BY 4.0, https://3dbag.nl
+  Attribution: "3D BAG, TU Delft 3D geoinformation group and 3DGI, CC BY 4.0".
+
+Copernicus DEM GLO-30 (the "copernicus" elevation option, not used by this area): (c) DLR e.V. 2010-2014 and
+  (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights
+  reserved. Free of charge for any use with this acknowledgement.

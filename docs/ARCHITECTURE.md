@@ -17,13 +17,16 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
    +-----------------------+------------------------+
                            |  depends only on
                     ports/ (typing.Protocol, one per file)
-   map_source  elevation_source  point_cloud_source  imagery_source
-   projection  http  tile_sink
+   map_source  elevation_source  elevation_fetcher  point_cloud_source
+   imagery_source  projection  http  tile_sink
                            ^  implemented by
                     adapters/ (one per file)
    osm_api  osm_xml_file  osm_pbf_extract  overpass_street_names
    usgs_3dep_dem  usgs_lidar  ndsm_tiff  naip_imagery
    utm_projection  urllib_http  streetkit_tiles  streetkit_tiles_v2
+   usgs_3dep_dem  copernicus_dem  ahn_elevation  grid_resample
+   usgs_lidar  ahn_lidar  lidar_gridding  ndsm_tiff  naip_imagery
+   utm_projection  urllib_http  streetkit_tiles
 ```
 
 ## The ports
@@ -33,6 +36,9 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
 | `MapSource` | `load(box)`: OSM features for a lon/lat box | `OsmXmlFiles`, `OsmPbfExtract` (`osm_api` plans the OSM API calls) |
 | `ElevationSource` | `height(east, north)` and `spacing` | `usgs_3dep_dem.Dem` (GeoTIFFs) |
 | `PointCloudSource` | `find_survey`, `fetch` / `fetch_city`: grid a survey's points; `building_points`: the points over footprints | `UsgsLidar`; the grid file is `ndsm_tiff`, the points file is `roof_points_file` |
+| `ElevationSource` | `height(east, north)` and `spacing` | `usgs_3dep_dem.Dem` (GeoTIFFs in the area's grid) |
+| `ElevationFetcher` | `fetch`: write that GeoTIFF for an area | `Usgs3depFetcher`, `CopernicusDem` (GLO-30, anywhere), `AhnDem` (Dutch DTM) |
+| `PointCloudSource` | `fetch` / `fetch_city`: grid a survey's points | `UsgsLidar`, `AhnLidar`; both grid through `lidar_gridding`, the file is `ndsm_tiff` |
 | `ImagerySource` | `image(area, cache)`: RGB pixels for roof colours | `NaipImagery` |
 | `Projection` | `to_projected`, `to_lonlat`, `epsg` | `UtmProjection` (pyproj) |
 | `HttpClient` | `get`, `download` with retries and a User-Agent | `UrllibHttp` |
@@ -50,8 +56,15 @@ is built from it by the composition root (`Area.load(path, UtmProjection)`). Not
 4. Test it against the port with in-memory fakes, as `tests/python/test_ports.py` does for a whole build: a fake
    `MapSource`, a fake `ElevationSource` and a `TileSink` that keeps tiles in a dict need no network and no files.
 
-Examples: a Copernicus DEM is a second `ElevationSource`; Dutch AHN lidar is a second `PointCloudSource` that writes the
-same nDSM grid; Overture buildings are a `MapSource` that returns `OsmData`; a different tile format is a `TileSink`.
+Examples: Dutch AHN lidar is a second `PointCloudSource` that writes the same nDSM grid; Overture buildings are a `MapSource` that returns `OsmData`; a different tile format is a `TileSink`.
+
+## Choosing sources
+
+`area.json` picks them: `"elevation"` is `3dep` (default), `copernicus` or `ahn`, and `"lidar"` is `usgs` (default) or
+`ahn` (`"lidar_survey": "AHN5"` for the newer edition). `cli.py` holds the two registries. Every elevation fetcher
+writes a GeoTIFF in the area's CRS and cell size, so the reader and the build are the same for all of them. Cities
+(`boundary_relation`) are USGS-only for now. `"osm_block_m"` narrows the OSM API calls for dense towns (default 1000).
+[BENCHMARK.md](BENCHMARK.md) measures a Dutch world against 3DBAG.
 
 ## Old import paths
 

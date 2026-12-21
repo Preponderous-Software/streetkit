@@ -37,6 +37,9 @@ its line here gets a link to the pull request.
 
 ## P2: Anywhere on Earth
 
+Done so far: Copernicus GLO-30 and Dutch AHN adapters, the Delft reference world (`examples/delft`) and the 3DBAG
+benchmark ([BENCHMARK.md](BENCHMARK.md)). Overture buildings, WorldCover and the other national lidar remain.
+
 - Global fallbacks:
   - Copernicus GLO-30 elevation
   - Overture Maps buildings, for heights where OSM has no tags
