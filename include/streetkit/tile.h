@@ -1,4 +1,5 @@
-// A tile and the manifest, as written by streetkit/adapters/streetkit_tiles.py. Little-endian. No GPU here.
+// A tile and the manifest, as written by streetkit/adapters/streetkit_tiles.py (format v1) and streetkit_tiles_v2.py
+// (format v2, docs/TILES-v2.md). Little-endian. No GPU here.
 #pragma once
 
 #include <cstdint>
@@ -32,8 +33,13 @@ struct Tree {
     float x, y, z, height, crown, r, g, b;
 };
 
+// What a tile draws as the mesh kinds the files use: 0 buildings, 1 roads, 2 paths, and in format v2 3, the skirt.
+constexpr uint32_t kMeshBuildings = 0, kMeshRoads = 1, kMeshPaths = 2, kMeshSkirt = 3;
+
 struct Tile {
     TileKey key;
+    int level = 0;                    // format v2: 0 is the finest, a tile of level L is 2^L times the size of level 0
+    float geometricError = 0;         // format v2: metres of error against level 0
     float size = 0, cell = 0;
     int samples = 0;                  // per side, not counting the border
     std::vector<float> heights;       // (samples + 2)^2, row by row from the north
@@ -64,13 +70,18 @@ struct Overview {
     float heightAt(double e, double n) const;
 };
 
-struct Manifest {
-    std::string name, dir, overview;  // overview: its file's name in dir, or empty
-    float tileSize = 0, cell = 0, datum = 0;
+// What a map says besides its tiles: where the walk starts, the street names and signs, the places. The v1 manifest holds
+// it among its lines; format v2 keeps it in a file of its own, named from the root manifest.
+struct World {
     double latitude = 0, startEast = 0, startNorth = 0;
-    std::vector<TileKey> tiles;
     Streets streets;
     std::vector<Place> places;
+};
+
+struct Manifest : World {
+    std::string name, dir, overview;  // overview: its file's name in dir, or empty
+    float tileSize = 0, cell = 0, datum = 0;
+    std::vector<TileKey> tiles;
     bool has(TileKey k) const;
     std::string path(TileKey k) const;
 };
@@ -79,7 +90,10 @@ bool loadManifest(const std::string& dir, Manifest& out, std::string* error);
 bool loadTile(const std::string& path, Tile& out, std::string* error);
 // The same from bytes already in memory: a browser downloads what a desktop reads.
 bool parseManifest(const std::string& text, const std::string& dir, Manifest& out);
+// Reads a format v1 or v2 tile. A tile stored as a zstd frame (format v2 with `compression zstd`) is decompressed first.
 bool parseTile(const uint8_t* data, size_t size, Tile& out, std::string* error);
+// The world file of format v2: "streetkit-world 1", then the v1 manifest's latitude, start, street, road, sign and place lines.
+bool parseWorld(const std::string& text, World& out, std::string* error);
 bool loadOverview(const std::string& path, Overview& out, std::string* error);
 bool parseOverview(const uint8_t* data, size_t size, Overview& out, std::string* error);
 

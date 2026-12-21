@@ -296,6 +296,27 @@ void testHolesAppearOnlyWhereNothingCoarserIsReady() {
     CHECK(coarse.draw.size() == 1 && coarse.draw[0] == w.root.root);
 }
 
+// Flying up asks for the coarse tile, and the fine ones stay on screen until it is in, however deep they are.
+void testFlyingUpKeepsTheFineTilesUntilTheCoarseOneIsIn() {
+    const World w;
+    const TileTree tree = fullTree(w);
+    std::set<TileId> ready = w.allTiles;
+    ready.erase(w.root.root);
+    const LodPlan children = planLod(tree, viewAt(10, 10, 6000), ready);
+    CHECK(areaOf(children.draw) == kWholeArea && finestLevel(children.draw) == w.root.root.level - 1);
+    CHECK(children.load.size() == 1 && children.load[0].id == w.root.root);
+    for (const TileId& id : w.allTiles)
+        if (id.level == w.root.root.level - 1) ready.erase(id);
+    const LodPlan grandchildren = planLod(tree, viewAt(10, 10, 6000), ready);
+    CHECK(areaOf(grandchildren.draw) == kWholeArea && finestLevel(grandchildren.draw) == w.root.root.level - 2);
+    CHECK(planLod(tree, viewAt(10, 10, 6000), {}).draw.empty());   // nothing ready: nothing to keep
+    for (const TileId& id : w.allTiles)
+        if (id.level > 0) ready.erase(id);
+    ready.erase({0, 1, 0});                                       // a hole under one tile: its three siblings are not drawn from below either
+    const LodPlan partial = planLod(tree, viewAt(10, 10, 6000), ready);
+    CHECK(areaOf(partial.draw) < kWholeArea && !has(partial.draw, {0, 0, 0}) && !has(partial.draw, {0, 0, 1}));
+}
+
 void testUnfetchedSubtreeKeepsParentAndAsksForIt() {
     const World w;
     TileTree tree(w.root);
@@ -324,7 +345,7 @@ void testBudgetCoarsensFarthestFirst() {
     const TileTree tree = fullTree(w);
     LodView view = viewAt(10, 10, 2);
     const LodPlan open = planLod(tree, view, w.allTiles);
-    view.budget.meshLimit = 16 + 4 * 8;   // night meshes + 8 tiles of one band and three meshes
+    view.budget.meshLimit = 16 + 5 * 8;   // night meshes + 8 tiles of one band, three meshes and a skirt
     CHECK(drawCapacity(view) == 8);
     CHECK(open.draw.size() > 8);
     const LodPlan tight = planLod(tree, view, w.allTiles);
@@ -418,6 +439,7 @@ int main() {
     testFlyingUpCoarsens();
     testMissingChildKeepsParent();
     testHolesAppearOnlyWhereNothingCoarserIsReady();
+    testFlyingUpKeepsTheFineTilesUntilTheCoarseOneIsIn();
     testUnfetchedSubtreeKeepsParentAndAsksForIt();
     testChildWithNoSubtreeKeepsParent();
     testBudgetCoarsensFarthestFirst();

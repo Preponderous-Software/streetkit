@@ -13,11 +13,41 @@ project(streetkit VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_library(streetkit STATIC src/tile.cpp)
+add_library(streetkit STATIC src/tile.cpp src/zstd_frame.cpp)
 add_library(streetkit::streetkit ALIAS streetkit)
 target_include_directories(streetkit PUBLIC include include/streetkit)
 if(NOT MSVC)
   target_compile_options(streetkit PRIVATE -Wall -Wextra)
+endif()
+
+# zstd: format v2 tiles can be stored as whole-file zstd frames. It is plain C and builds under Emscripten too, so the
+# browser reads the same files. A game that only has uncompressed sets can turn it off.
+option(STREETKIT_WITH_ZSTD "Read zstd-compressed tile files (fetches zstd)" ON)
+if(STREETKIT_WITH_ZSTD)
+  include(FetchContent)
+  set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+  set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+  set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+  set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+  set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)   # only the current frame format is ever written
+  set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)   # one thread in the browser, and a tile is small
+  FetchContent_Declare(zstd
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG 794ea1b0afca0f020f4e57b6732332231fb23c70   # v1.5.6
+    SOURCE_SUBDIR build/cmake)
+  FetchContent_MakeAvailable(zstd)
+  target_link_libraries(streetkit PRIVATE libzstd_static)
+  target_compile_definitions(streetkit PRIVATE STREETKIT_WITH_ZSTD)
+endif()
+
+if(EMSCRIPTEN)
+  target_link_options(streetkit INTERFACE -sFETCH)   # emscripten_fetch_transport.h
+  if(PROJECT_IS_TOP_LEVEL)   # CI: the library, the fetch transport and zstd build for the browser; run with node
+    add_executable(web_smoke tests/web/web_smoke.cpp)
+    target_link_libraries(web_smoke PRIVATE streetkit)
+    target_link_options(web_smoke PRIVATE -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+  endif()
 endif()
 
 option(STREETKIT_BUILD_TESTS "Build streetkit's unit tests" ${PROJECT_IS_TOP_LEVEL})
@@ -37,7 +67,10 @@ if(STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   add_test(NAME lod COMMAND test_lod)
   add_executable(test_tiles_v2 tests/cpp/test_tiles_v2.cpp)
   target_link_libraries(test_tiles_v2 PRIVATE streetkit)
-  add_test(NAME tiles_v2 COMMAND test_tiles_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2)
+  add_test(NAME tiles_v2 COMMAND test_tiles_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2z)
+  add_executable(test_http_tile_source tests/cpp/test_http_tile_source.cpp)
+  target_link_libraries(test_http_tile_source PRIVATE streetkit)
+  add_test(NAME http_tile_source COMMAND test_http_tile_source)
   add_executable(lod_view tools/lod_view.cpp)
   target_link_libraries(lod_view PRIVATE streetkit)
 
@@ -78,6 +111,15 @@ if(STREETKIT_BUILD_STREAM_TESTS AND STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
     target_compile_options(test_tile_reader PRIVATE -Wall -Wextra)
   endif()
   add_test(NAME tile_reader COMMAND test_tile_reader ${CMAKE_CURRENT_BINARY_DIR}/fixture)
+  add_executable(test_stream_v2 tests/cpp/test_stream_v2.cpp)
+  target_include_directories(test_stream_v2 PRIVATE tests/cpp)
+  target_link_libraries(test_stream_v2 PRIVATE streetkit strata::static)
+  if(NOT MSVC)
+    target_compile_options(test_stream_v2 PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME stream_v2 COMMAND test_stream_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2z)
+  set_tests_properties(stream_v2 PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
   add_test(NAME stream COMMAND test_stream)
   set_tests_properties(stream PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")

@@ -90,3 +90,33 @@ def test_the_sink_makes_the_same_pyramid_as_converting_the_v1_tiles(v1, tmp_path
     convert(v1, tmp_path / "converted")
     fixture_module().main(tmp_path / "sunk", StreetkitTilesV2)
     assert files_of(tmp_path / "sunk") == files_of(tmp_path / "converted")
+
+
+def test_the_world_file_holds_the_streets_places_and_start_of_the_v1_manifest(v1, tmp_path):
+    convert(v1, tmp_path)
+    root = (tmp_path / "manifest2.txt").read_text().splitlines()
+    name = next(line.split()[1] for line in root if line.startswith("world "))
+    world = (tmp_path / "w" / name[:2] / f"{name}.world").read_bytes()
+    assert digest(world) == name
+    lines = world.decode().splitlines()
+    wanted = [line for line in (v1 / "manifest.txt").read_text().splitlines() if line.split()[0] in ("latitude", "start", "street", "road", "sign", "place")]
+    assert lines[0] == "streetkit-world 1" and lines[1:] == wanted and any(line.startswith("start ") for line in lines)
+
+
+def test_zstd_stores_each_tile_and_the_world_file_as_one_frame(v1, tmp_path):
+    zstandard = pytest.importorskip("zstandard")
+    plain, packed = tmp_path / "plain", tmp_path / "packed"
+    convert(v1, plain)
+    report = convert(v1, packed, compression="zstd")
+    assert "compression zstd" in (packed / "manifest2.txt").read_text().splitlines()
+    stored = sorted(p.stat().st_size for p in (packed / "t").rglob("*.tile"))
+    assert sum(stored) == report.total_bytes
+    raw = sorted(len(zstandard.ZstdDecompressor().decompress(p.read_bytes())) for p in (packed / "t").rglob("*.tile"))
+    assert raw == sorted(p.stat().st_size for p in (plain / "t").rglob("*.tile"))
+    assert sum(stored) < sum(raw)
+    for path in (packed / "t").rglob("*.tile"):
+        data = path.read_bytes()
+        assert data[:4] == b"\x28\xb5\x2f\xfd" and path.stem == digest(data)
+    again = tmp_path / "again"
+    convert(v1, again, compression="zstd")
+    assert files_of(packed) == files_of(again)

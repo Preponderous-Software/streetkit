@@ -12,11 +12,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .adapters.streetkit_tiles_v2 import ContentStore, encode_tile, read_v1_tiles
+from .adapters.streetkit_tiles_v2 import COMPRESSIONS, ContentStore, encode_tile, read_v1_tiles, world_text
 from .core.lod import coarsen, height_range
 from .core.tile_tree import SUBTREE_LEVELS, Entry, Subtrees, children_mask, root_manifest, top_level
-
-COMPRESSION = "none"
 
 
 @dataclass
@@ -32,18 +30,18 @@ class Report:
 
 
 def _write(store: ContentStore, tile, report: Report) -> Entry:
-    data = encode_tile(tile)
+    name, stored = store.put_tile(encode_tile(tile))
     low, high = height_range(tile)
     report.tiles[tile.level] = report.tiles.get(tile.level, 0) + 1
-    report.bytes[tile.level] = report.bytes.get(tile.level, 0) + len(data)
-    return Entry(tile.level, tile.ix, tile.iy, store.put_tile(data), len(data), float(tile.error), low, high, tile.children)
+    report.bytes[tile.level] = report.bytes.get(tile.level, 0) + stored
+    return Entry(tile.level, tile.ix, tile.iy, name, stored, float(tile.error), low, high, tile.children)
 
 
-def convert(v1: Path, out: Path, say=lambda text: None, subtree_levels: int = SUBTREE_LEVELS) -> Report:
-    """Writes the pyramid of the v1 tile folder into `out`."""
+def convert(v1: Path, out: Path, say=lambda text: None, subtree_levels: int = SUBTREE_LEVELS, compression: str = "none") -> Report:
+    """Writes the pyramid of the v1 tile folder into `out`, its tiles stored as `compression` says."""
     start = time.time()
     manifest, level = read_v1_tiles(v1)
-    store, report, entries = ContentStore(out), Report(), []
+    store, report, entries = ContentStore(out, compression), Report(), []
     top = top_level(level)
     report.levels = top + 1
     for at in range(top + 1):
@@ -57,7 +55,7 @@ def convert(v1: Path, out: Path, say=lambda text: None, subtree_levels: int = SU
     subtrees = Subtrees(entries, report.levels, subtree_levels, store.put_manifest)
     top_subtree = subtrees.manifest(top_entry.level, top_entry.ix, top_entry.iy)
     store.write_root(root_manifest(manifest["name"], int(manifest["epsg"]), float(manifest["tile_size"]), float(manifest["datum"]),
-                                   report.levels, subtree_levels, top_entry, top_subtree, COMPRESSION))
+                                   report.levels, subtree_levels, top_entry, top_subtree, compression, store.put_world(world_text(v1))))
     report.root_hash = top_entry.hash
     return report
 
@@ -67,8 +65,9 @@ def main(argv=None) -> int:
     parser.add_argument("v1", type=Path, help="folder with manifest.txt and the .tile files")
     parser.add_argument("out", type=Path, help="folder to write manifest2.txt, t/ and m/ into")
     parser.add_argument("--subtree-levels", type=int, default=SUBTREE_LEVELS, help="levels of the quadtree in each subtree manifest")
+    parser.add_argument("--compression", choices=COMPRESSIONS, default="none", help="zstd needs the streetkit[zstd] extra")
     args = parser.parse_args(argv)
-    report = convert(args.v1, args.out, lambda text: print(text, flush=True), args.subtree_levels)
+    report = convert(args.v1, args.out, lambda text: print(text, flush=True), args.subtree_levels, args.compression)
     for level in sorted(report.tiles):
         print(f"level {level}: {report.tiles[level]:6d} tiles {report.bytes[level]:12d} bytes")
     print(f"{report.levels} levels, {report.total_bytes} bytes")
