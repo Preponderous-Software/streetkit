@@ -1,0 +1,11 @@
+{
+  "name": "delft-old-town",
+  "centre_lat": 52.01435,
+  "centre_lon": 4.35517,
+  "tile_size_m": 500,
+  "tiles_across": 2,
+  "cell_m": 2,
+  "osm_block_m": 500,
+  "elevation": "ahn",
+  "lidar": "ahn"
+}

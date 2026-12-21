@@ -10,6 +10,8 @@ dependencies = ["numpy>=1.26", "pyproj>=3.6", "tifffile>=2024.1.30", "mapbox-ear
 [project.optional-dependencies]
 # Only for cities, which read a regional .osm.pbf extract instead of the OSM API.
 city = ["osmium>=4"]
+# Only for `elevation: "copernicus"`: its tiles use a floating-point predictor that needs imagecodecs.
+world = ["imagecodecs>=2024.1"]
 
 [project.scripts]
 streetkit = "streetkit.cli:main"
