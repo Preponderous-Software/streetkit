@@ -22,11 +22,9 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
                            ^  implemented by
                     adapters/ (one per file)
    osm_api  osm_xml_file  osm_pbf_extract  overpass_street_names
-   usgs_3dep_dem  usgs_lidar  ndsm_tiff  naip_imagery
-   utm_projection  urllib_http  streetkit_tiles  streetkit_tiles_v2
    usgs_3dep_dem  copernicus_dem  ahn_elevation  grid_resample
-   usgs_lidar  ahn_lidar  lidar_gridding  ndsm_tiff  naip_imagery
-   utm_projection  urllib_http  streetkit_tiles
+   usgs_lidar  ahn_lidar  lidar_gridding  ndsm_tiff  roof_points_file  naip_imagery
+   utm_projection  urllib_http  streetkit_tiles  streetkit_tiles_v2
 ```
 
 ## The ports
@@ -34,11 +32,9 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
 | Port | What the core asks | Adapters today |
 | --- | --- | --- |
 | `MapSource` | `load(box)`: OSM features for a lon/lat box | `OsmXmlFiles`, `OsmPbfExtract` (`osm_api` plans the OSM API calls) |
-| `ElevationSource` | `height(east, north)` and `spacing` | `usgs_3dep_dem.Dem` (GeoTIFFs) |
-| `PointCloudSource` | `find_survey`, `fetch` / `fetch_city`: grid a survey's points; `building_points`: the points over footprints | `UsgsLidar`; the grid file is `ndsm_tiff`, the points file is `roof_points_file` |
 | `ElevationSource` | `height(east, north)` and `spacing` | `usgs_3dep_dem.Dem` (GeoTIFFs in the area's grid) |
 | `ElevationFetcher` | `fetch`: write that GeoTIFF for an area | `Usgs3depFetcher`, `CopernicusDem` (GLO-30, anywhere), `AhnDem` (Dutch DTM) |
-| `PointCloudSource` | `fetch` / `fetch_city`: grid a survey's points | `UsgsLidar`, `AhnLidar`; both grid through `lidar_gridding`, the file is `ndsm_tiff` |
+| `PointCloudSource` | `find_survey`, `fetch` / `fetch_city`: grid a survey's points; `building_points`: the points over footprints | `UsgsLidar`, `AhnLidar` (grid only); both grid through `lidar_gridding`; the grid file is `ndsm_tiff`, the points file is `roof_points_file` |
 | `ImagerySource` | `image(area, cache)`: RGB pixels for roof colours | `NaipImagery` |
 | `Projection` | `to_projected`, `to_lonlat`, `epsg` | `UtmProjection` (pyproj) |
 | `HttpClient` | `get`, `download` with retries and a User-Agent | `UrllibHttp` |
