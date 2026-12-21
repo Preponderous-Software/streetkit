@@ -24,13 +24,13 @@ def _say(start: float, text: str) -> None:
 
 
 def build_all(area: Area, osm: OsmData, dem, sink: TileSink, streets: list = (), lidar=None, roof_colours=None,
-              overrides=None, sample: int = 1, resume: bool = False, quiet: bool = True) -> dict:
+              overrides=None, roof_points=None, sample: int = 1, resume: bool = False, quiet: bool = True) -> dict:
     """Every tile, or every `sample`th to measure a large area. `resume` keeps the tile files already written. An
     area with an overview cell also gets overview.bin, the whole area at low resolution."""
     start = time.time()
     say = (lambda text: None) if quiet else (lambda text: _say(start, text))
     stats = {}
-    tiles, datum = build_tiles(area, osm, dem, lidar, roof_colours, stats, overrides)
+    tiles, datum = build_tiles(area, osm, dem, lidar, roof_colours, stats, overrides, roof_points)
     say(f"planned {sum(len(t.footprints) for t in tiles.values())} buildings in {len(tiles)} tiles")
     painted = painted_areas(osm)
     _shared.update(sink=sink, area=area, tiles=tiles, painted=painted, dem=dem, datum=datum, resume=resume)

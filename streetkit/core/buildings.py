@@ -407,6 +407,7 @@ class Plan:
     towers: list = field(default_factory=list)   # (x, y, half, body height, spire height) local
     source: str = "guess"      # lidar, tags or guess
     error: float = 0.0
+    roof: object = None        # a reconstruct.RoofModel fitted to the lidar points; it replaces the style's own roof
 
 
 def guess_shape(tags: dict, kind: str, area: float) -> tuple[float, str, float]:
@@ -528,6 +529,11 @@ def draw(mesh: Mesh, plan: Plan, look: Look, party, street_side) -> int:
     b = Builder(mesh)
     g = plan.ground
     eave_y = g + plan.eave
+    if plan.roof is not None:
+        plane_walls(b, plan, look.wall)
+        plan.roof.add_to(mesh, g, look.roof, look.wall)
+        windows(b, plan.ring, g, eave_y, look, party, street_side)
+        return (len(mesh.indices) - before) // 3
     b.walls(plan.ring, plan.base, eave_y, look.wall)
     for hole in plan.holes:
         b.walls(hole, plan.base, eave_y, look.wall, inward=True)
@@ -550,6 +556,21 @@ def draw(mesh: Mesh, plan: Plan, look: Look, party, street_side) -> int:
         tower(b, x, y, half, eave_y, g + body, g + spire, look)
     windows(b, plan.ring, g, eave_y, look, party, street_side)
     return (len(mesh.indices) - before) // 3
+
+
+def plane_walls(b: Builder, plan: Plan, rgb, piece: float = 0.5) -> None:
+    """Walls from the footing up to a plane roof, which meets them at a different height along each edge: each edge
+    is cut into pieces `piece` long, every one as tall as the roof is at its highest end."""
+    n = len(plan.ring)
+    for i in range(n):
+        a, c = plan.ring[i], plan.ring[(i + 1) % n]
+        cuts = max(1, int(math.ceil(float(np.linalg.norm(c - a)) / piece)))
+        t = np.linspace(0, 1, cuts + 1)[:, None]
+        along = a + (c - a) * t
+        top = plan.roof.height_at(along[:, 0], along[:, 1])
+        top = np.where(np.isnan(top), plan.eave, top)
+        for j in range(cuts):
+            b.wall(along[j], along[j + 1], plan.base, plan.ground + max(top[j], top[j + 1]), rgb)
 
 
 def rect_roof(b: Builder, rect, angle, origin, eave_y, pitch, style, look: Look) -> None:

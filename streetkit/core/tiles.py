@@ -21,6 +21,7 @@ from .context import BuildingContext, Grid
 from .trees import mapped_height, treetops
 from .mesh import Mesh, clean_ring, points_in_ring, ribbon_quads, signed_area
 from .osm_model import OsmData
+from .roof_planes import with_plane_roof
 
 KINDS = {"buildings": 0, "roads": 1, "paths": 2}
 
@@ -145,17 +146,21 @@ def _buildings_of(key) -> tuple:
     context, mesh, counts = s["context"], Mesh(), collections.Counter()
     for f, ring, holes, tags in s["groups"][key]:
         plan = plan_building(ring, holes, tags, f.osm_id, s["lidar"], s["dem"].height, s["origin"], s["datum"])
+        if s["roof_points"] is not None:
+            plan = with_plane_roof(plan, ring, s["origin"], s["roof_points"], s["lidar"])
         look = colours(tags, f.osm_id, context.kind(f, tags, ring), context.roof(f), context.shopfront(f, tags, ring), plan)
         draw(mesh, plan, look, context.party(f), context.street_side)
         counts[f"height from {plan.source}"] += 1
-        counts[f"roof {plan.style}"] += 1
+        counts[f"roof {plan.style}" if plan.roof is None else "roof planes"] += 1
         counts["towers"] += len(plan.towers)
         counts["stepped"] += bool(plan.steps)
     return key, mesh, counts
 
 
-def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, stats=None, overrides=None) -> tuple[dict, float]:
-    """Assigns each feature to the tile holding its centre. Geometry may cross a tile edge, which hides seams."""
+def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, stats=None, overrides=None,
+                roof_points=None) -> tuple[dict, float]:
+    """Assigns each feature to the tile holding its centre. Geometry may cross a tile edge, which hides seams.
+    With `roof_points` (core/roof_points.py), roofs the points describe better than the lidar grid does are drawn as planes."""
     stats = {} if stats is None else stats
     keys = set(area.tiles())
     tiles = {k: Tile(*k) for k in keys}
@@ -170,7 +175,8 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
         key = _inside(ce, cn, area, keys)
         if key is not None:
             groups.setdefault(key, []).append(item)
-    _buildings_shared.update(groups=groups, context=context, lidar=lidar, dem=dem, origin=np.array([ox, on]), datum=datum)
+    _buildings_shared.update(groups=groups, context=context, lidar=lidar, dem=dem, origin=np.array([ox, on]), datum=datum,
+                             roof_points=roof_points)
     # Measuring a roof against the lidar is the slow part of a build, so tiles' buildings are planned in forked
     # workers that share everything parsed so far. A tile's buildings go in the same order either way.
     order = sorted(groups)
