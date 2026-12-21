@@ -22,6 +22,7 @@ from .trees import mapped_height, treetops
 from .mesh import Mesh, clean_ring, points_in_ring, ribbon_quads, signed_area
 from .osm_model import OsmData
 from .roof_planes import with_plane_roof
+from .roads import ASPHALT, CONCRETE, ROAD_WIDTHS, draw_roads, is_detailed_way, marking_style
 
 KINDS = {"buildings": 0, "roads": 1, "paths": 2}
 
@@ -35,10 +36,6 @@ AREA_COLOURS = [
         or t.get("place") == "square", (138, 136, 130)),
     (lambda t: t.get("landuse") == "residential", (118, 146, 90)),
 ]
-ASPHALT, CONCRETE = (66, 66, 70), (186, 182, 174)
-ROAD_WIDTHS = {"motorway": 12, "trunk": 11, "primary": 11, "secondary": 10, "tertiary": 9, "unclassified": 7,
-               "residential": 7.5, "living_street": 6, "service": 4, "motorway_link": 6, "trunk_link": 6,
-               "primary_link": 6, "secondary_link": 6, "tertiary_link": 6}
 PATH_WIDTHS = {"footway": 1.8, "path": 1.5, "cycleway": 2.5, "pedestrian": 4, "steps": 1.5, "track": 3}
 
 
@@ -197,9 +194,14 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
             tiles[key].footprints.extend(clean_ring(r) for r in f.rings)
     stats.update(context.stats)
 
+    detailed = area.roads == "detailed"
+    if detailed:
+        _place_roads(tiles, area, osm, dem, datum, (ox, on), keys)
     for f in osm.lines:
         hw = f.tags.get("highway")
         if hw is None or f.tags.get("tunnel") in ("yes", "culvert") or f.tags.get("area") == "yes":
+            continue
+        if detailed and is_detailed_way(f.tags):
             continue
         is_path = hw in PATH_WIDTHS
         width = parse_length(f.tags.get("width")) or PATH_WIDTHS.get(hw) or ROAD_WIDTHS.get(hw)
@@ -261,6 +263,21 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
                 found += 1
         stats["trees from lidar"] = found
     return tiles, datum
+
+
+def _place_roads(tiles: dict, area: Area, osm: OsmData, dem, datum: float, origin: tuple, keys: set) -> None:
+    """Detailed roads, each face in the tile holding its centre."""
+    style = marking_style(area.marking_style, area.centre_lat, area.centre_lon)
+    ground = lambda east, north: dem.height(east, north) - datum
+    for face in draw_roads(osm, ground, style):
+        key = _inside(*face.points[:, :2].mean(axis=0), area, keys)
+        if key is None:
+            continue
+        corner = [(e - origin[0], y, -(n - origin[1])) for e, n, y in face.points]
+        a, b, c = (np.array(corner[i]) for i in (0, 1, 2))
+        want = np.array([face.facing[0], face.facing[2], -face.facing[1]])
+        order = corner if np.dot(np.cross(b - a, c - a), want) > 0 else corner[::-1]
+        tiles[key].meshes[face.kind].face(order, [(0, i, i + 1) for i in range(1, len(order) - 1)], face.rgb)
 
 
 def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):

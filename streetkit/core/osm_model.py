@@ -12,6 +12,10 @@ from ..ports.projection import Projection
 # cannot reach a tile or a committed sample.
 KEPT_TAGS = frozenset({"amenity", "area", "building", "building:levels", "height", "highway", "landuse", "leisure",
                        "natural", "place", "tunnel", "type", "water", "width",
+                       # how a road is laid out: lanes, direction, pavements, crossings, bridges
+                       "bridge", "crossing", "crossing:markings", "direction", "footway", "lanes", "lanes:backward",
+                       "lanes:forward", "layer", "oneway", "sidewalk", "sidewalk:both", "sidewalk:left",
+                       "sidewalk:right", "turn:lanes", "turn:lanes:backward", "turn:lanes:forward",
                        # how a building looks: its parts, roof and colours, none of which says who is inside
                        "building:part", "building:min_level", "min_height", "building:colour", "building:material",
                        "roof:shape", "roof:height", "roof:levels", "roof:colour", "roof:material", "roof:direction",

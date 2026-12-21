@@ -30,6 +30,8 @@ Collins.
   wherever it saw anything, and pinned by hash with the rest of its raw data.
 - **An overview.** With `overview_cell_m`, the whole area is also written at low resolution, and the C++ draws it as
   Strata's terrain under the tiles, so flight sees land all the way to the horizon.
+- **Detailed roads.** With `"roads": "detailed"`, roads get lanes, centre and edge lines, zebra crossings, stop lines,
+  pavements with kerbs, junction polygons and bridges, from their OSM tags (docs/ROADS.md).
 - **Tiles.** A grid of squares in the area's own UTM zone (taken from its centre, or "epsg" in `area.json`), each tile
   self-contained, with a manifest listing every tile by size and hash. The format is documented at the top of
   `streetkit/adapters/streetkit_tiles.py` and read by `src/tile.cpp`.
@@ -47,8 +49,8 @@ A game keeps its area and data and calls streetkit for the rest.
 ```
 my-game/
   area.json        # {"name", "centre_lat", "centre_lon", "tile_size_m", "tiles_across", "cell_m"}, and optionally
-                   # "overview_cell_m", "lidar_survey", "roofs" ("grid", the default, or "planes"), or for a city
-                   # "boundary_relation", "margin_m", "osm_extract"
+                   # "overview_cell_m", "lidar_survey", "roofs" ("grid", the default, or "planes"), "roads",
+                   # "marking_style", or for a city "boundary_relation", "margin_m", "osm_extract"
   data/raw/        # what `streetkit fetch | sanitize | lidar | roofs` write, committed with SOURCES.json
   data/landmarks.csv, data/building-overrides.csv   # optional
 ```

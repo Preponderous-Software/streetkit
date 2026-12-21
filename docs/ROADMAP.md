@@ -69,7 +69,8 @@ benchmark ([BENCHMARK.md](BENCHMARK.md)). Overture buildings, WorldCover and the
   not a trained model. **Landed:** the reconstruction ([#13](https://github.com/Preponderous-Software/streetkit/pull/13)),
   and in the build behind `"roofs": "planes"` ([#15](https://github.com/Preponderous-Software/streetkit/pull/17)).
 - Roads with real lanes, sidewalks, crosswalks, markings and kerbs from OSM tags. Bridges and tunnels come from
-  `layer` and `bridge`/`tunnel`.
+  `layer` and `bridge`/`tunnel`. Done, opt-in with `"roads": "detailed"` in `area.json` (see ROADS.md); lane
+  arrows, bike lanes, medians and traffic lights are still to do.
 - Facades from a small rule grammar keyed by building type, age (`start_date`) and material.
 - Street furniture from OSM (lamps, hydrants, benches, signals). Vegetation from the lidar's classes.
 
