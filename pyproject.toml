@@ -12,6 +12,8 @@ dependencies = ["numpy>=1.26", "pyproj>=3.6", "tifffile>=2024.1.30", "mapbox-ear
 city = ["osmium>=4"]
 # Only for `elevation: "copernicus"`: its tiles use a floating-point predictor that needs imagecodecs.
 world = ["imagecodecs>=2024.1"]
+# Only for the tests that re-read a voxel export with a third-party NBT reader.
+voxel-test = ["nbtlib>=2"]
 
 [project.scripts]
 streetkit = "streetkit.cli:main"
