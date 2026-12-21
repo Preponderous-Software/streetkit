@@ -613,7 +613,7 @@ static void testPacing() {
 }
 
 static void testOverview() {
-    // An overview in memory, as tiles.py writes it: 3 x 2 samples 10 m apart from (1000, 2000), heights 0..5.
+    // An overview in memory, as streetkit_tiles.py writes it: 3 x 2 samples 10 m apart from (1000, 2000), heights 0..5.
     std::string bytes("PDROVER1", 8);
     auto put = [&](const void* v, size_t n) { bytes.append(static_cast<const char*>(v), n); };
     const uint32_t version = 1;

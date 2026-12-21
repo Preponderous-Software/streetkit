@@ -4,10 +4,15 @@ Brought from Ponderosa, which built the first city."""
 import numpy as np
 import pytest
 
-from streetkit.extract import read_extract
-from streetkit.geo import Area, select_tiles
-from streetkit.osm import Feature, OsmData
-from streetkit.tiles import GRASS, OVERVIEW_HEADER, OVERVIEW_MAGIC, Dem, build_all, build_overview, overview_cell, read_manifest
+from streetkit.adapters.osm_pbf_extract import read_extract
+from streetkit.adapters.streetkit_tiles import OVERVIEW_HEADER, OVERVIEW_MAGIC, StreetkitTiles, read_manifest
+from streetkit.adapters.usgs_3dep_dem import Dem
+from streetkit.adapters.utm_projection import UtmProjection
+from streetkit.build import build_all
+from streetkit.core.area import select_tiles
+from streetkit.core.osm_model import Feature, OsmData
+from streetkit.core.tiles import GRASS, build_overview, overview_cell
+from streetkit.geo import Area
 
 
 def test_a_boundary_picks_tiles_that_are_not_a_rectangle():
@@ -50,7 +55,7 @@ def test_dem_files_join_into_one_mosaic(tmp_path):
 
 
 class RoughDem:
-    sx = 2.0
+    spacing = 2.0
 
     def height(self, east, north):
         return 1500.0 + 8.0 * np.sin(np.asarray(east, np.float64) / 37.0) * np.cos(np.asarray(north, np.float64) / 23.0)
@@ -91,7 +96,7 @@ def test_the_overview_tints_with_roofs_and_roads():
 
 def test_the_overview_file_and_manifest_line(tmp_path):
     area = Area("test", 0.0, 0.0, 100.0, 2, 10.0, overview_cell=20.0)
-    assert build_all(area, OsmData(), RoughDem(), tmp_path)["overview_bytes"] > 0
+    assert build_all(area, OsmData(), RoughDem(), StreetkitTiles(tmp_path))["overview_bytes"] > 0
     manifest = read_manifest(tmp_path / "manifest.txt")
     assert manifest["overview"] == "overview.bin"
     data = (tmp_path / "overview.bin").read_bytes()
@@ -102,7 +107,7 @@ def test_the_overview_file_and_manifest_line(tmp_path):
 
 def test_sampling_writes_only_some_tiles(tmp_path):
     area = Area("test", 0.0, 0.0, 100.0, 4, 10.0)
-    summary = build_all(area, OsmData(), RoughDem(), tmp_path, sample=4)
+    summary = build_all(area, OsmData(), RoughDem(), StreetkitTiles(tmp_path), sample=4)
     assert summary["tiles"] == 16 and summary["written"] == 4
     assert len(list(tmp_path.glob("*.tile"))) == 4
 
@@ -122,7 +127,7 @@ def test_an_extract_keeps_geometry_but_not_names_or_addresses(tmp_path):
         w.add_way(osmium.osm.mutable.Way(id=12, nodes=[3, 4, 1], tags={}))
         w.add_relation(osmium.osm.mutable.Relation(id=20, members=[("w", 11, "outer"), ("w", 12, "outer")], tags={
             "type": "multipolygon", "landuse": "grass", "name": "Sample Green"}))
-    data = read_extract(path, -105.01, 39.99, -104.99, 40.01)
+    data = read_extract(path, -105.01, 39.99, -104.99, 40.01, UtmProjection(32613))
     assert len(data.areas) == 2
     building = next(a for a in data.areas if "building" in a.tags)
     assert building.tags == {"building": "yes"} and len(building.rings[0]) == 5
@@ -133,21 +138,21 @@ def test_an_extract_keeps_geometry_but_not_names_or_addresses(tmp_path):
 
 def test_a_resumed_build_keeps_finished_tiles_and_ignores_partial_ones(tmp_path):
     area = Area("test", 0.0, 0.0, 100.0, 2, 10.0)
-    build_all(area, OsmData(), RoughDem(), tmp_path)
+    build_all(area, OsmData(), RoughDem(), StreetkitTiles(tmp_path))
     kept = sorted(tmp_path.glob("*.tile"))[0]
     gone = sorted(tmp_path.glob("*.tile"))[1]
     kept.write_bytes(kept.read_bytes() + b"marker")
     gone.unlink()
     (tmp_path / (gone.stem + ".part123")).write_bytes(b"half a tile")
-    summary = build_all(area, OsmData(), RoughDem(), tmp_path, resume=True)
+    summary = build_all(area, OsmData(), RoughDem(), StreetkitTiles(tmp_path), resume=True)
     assert kept.read_bytes().endswith(b"marker") and gone.exists() and summary["written"] == 4
     assert read_manifest(tmp_path / "manifest.txt")["tiles"][tuple(map(int, gone.stem.split("_")))][0] == gone.stat().st_size
 
 
 def test_a_city_takes_street_names_from_its_extract_and_nothing_else(tmp_path):
     osmium = pytest.importorskip("osmium")
-    from streetkit.extract import read_street_names
-    from streetkit.fetch import write_street_names
+    from streetkit.adapters.osm_pbf_extract import read_street_names
+    from streetkit.sources import write_street_names
     from streetkit.streets import load_names
 
     path = tmp_path / "x.osm.pbf"

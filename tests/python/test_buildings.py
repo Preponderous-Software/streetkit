@@ -5,10 +5,11 @@ import pytest
 
 from streetkit import buildings as B
 from streetkit.context import BuildingContext
-from streetkit.lidar import Chunk, Lidar, edge_distance, fill_gaps, fill_holes
+from streetkit.adapters.ndsm_tiff import read_lidar, write
+from streetkit.core.lidar import Chunk, Lidar, edge_distance, fill_gaps, fill_holes
 from streetkit.mesh import Mesh, clean_ring
-from streetkit.osm import Feature, OsmData
-from streetkit.roofs import as_paint, sample
+from streetkit.core.osm_model import Feature, OsmData
+from streetkit.core.roofs import as_paint, sample
 from streetkit.trees import mapped_height, treetops
 
 
@@ -260,10 +261,9 @@ def test_fill_gaps_reaches_across_a_wide_gap_and_keeps_what_is_known():
 
 
 def test_a_mosaic_samples_each_piece_and_reads_a_roof_across_the_seam(tmp_path):
-    from streetkit.lidar import write
     write(tmp_path / "a.tif", (0, 0, 50, 50), np.full((50, 50), 6.0), np.zeros((50, 50)))
     write(tmp_path / "b.tif", (50, 0, 100, 50), np.full((50, 50), 9.0), np.zeros((50, 50)))
-    lid = Lidar(tmp_path / "a.tif", tmp_path / "b.tif")
+    lid = read_lidar(tmp_path / "a.tif", tmp_path / "b.tif")
     h, leafy = lid.sample(np.array([10.0, 60.0, 500.0]), np.array([10.0, 10.0, 10.0]))
     assert h.tolist() == [6.0, 9.0, 0.0]          # nothing out of every piece
     e, n, hh, _ = lid.cells_in(box(45, 10, 55, 20))
@@ -271,8 +271,8 @@ def test_a_mosaic_samples_each_piece_and_reads_a_roof_across_the_seam(tmp_path):
 
 
 def test_city_chunks_hold_their_tiles(monkeypatch):
-    from streetkit.geo import Area
-    from streetkit.lidar import city_chunks
+    from streetkit.core.area import Area
+    from streetkit.core.lidar import city_chunks
     area = Area("c", 0, 0, 500.0, 0, 2.0, keys=((9, 9), (10, 9), (19, 0)))
     chunks = city_chunks(area)
     assert set(chunks) == {(0, 0), (1, 0)}   # tile (9, 9) is in square (0, 0); (10, 9) and (19, 0) in square (1, 0)
@@ -280,12 +280,14 @@ def test_city_chunks_hold_their_tiles(monkeypatch):
 
 
 def test_surveys_are_newest_first_and_only_where_they_cover():
-    from streetkit.lidar import surveys_over
-    from streetkit.geo import utm_to_lonlat
-    lon, lat = utm_to_lonlat(493000.0, 4492000.0)
+    from streetkit.adapters.usgs_lidar import surveys_over
+    from streetkit.core.area import Area
+    from streetkit.adapters.utm_projection import UtmProjection
+    area = Area("c", 40.6, -105.08, 500.0, 1, 2.0).projected_by(UtmProjection(32613))
+    lon, lat = area.projection.to_lonlat(493000.0, 4492000.0)
     square = [[lon - 0.1, lat - 0.1], [lon + 0.1, lat - 0.1], [lon + 0.1, lat + 0.1], [lon - 0.1, lat + 0.1]]
     far = [[lon + 5, lat + 5], [lon + 6, lat + 5], [lon + 6, lat + 6]]
     index = [{"geometry": {"type": "Polygon", "coordinates": [square]}, "properties": {"name": "OLD_2013_LAS_2015"}},
              {"geometry": {"type": "Polygon", "coordinates": [square]}, "properties": {"name": "NEW_2021"}},
              {"geometry": {"type": "Polygon", "coordinates": [far]}, "properties": {"name": "ELSEWHERE_2023"}}]
-    assert surveys_over([(492900.0, 4491900.0, 493100.0, 4492100.0)], index) == ["NEW_2021", "OLD_2013_LAS_2015"]
+    assert surveys_over([(492900.0, 4491900.0, 493100.0, 4492100.0)], index, area) == ["NEW_2021", "OLD_2013_LAS_2015"]
