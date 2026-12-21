@@ -3,7 +3,7 @@
 The one-metre height grid (lidar.py) loses what plane fitting needs: several returns a metre, at their own heights.
 A project that asks for `"roofs": "planes"` in area.json keeps these points as well, in `FILE` beside the grid. Only
 last returns that are neither ground nor noise, within a metre of a building footprint and at least `MIN_HEIGHT`
-above the ground, are kept, so the file is small (a few hundred kilobytes for Old Town's four square kilometres).
+above the ground, are kept, so the file is smaller than the points of a survey, though not small (24 MB for Old Town's four square kilometres).
 Heights are above the ground, measured as the grid's are (the ground under a roof is filled in from the cells
 around it), so a roof from the points and a roof from the grid share one scale.
 """

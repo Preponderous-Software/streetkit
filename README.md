@@ -47,7 +47,8 @@ A game keeps its area and data and calls streetkit for the rest.
 ```
 my-game/
   area.json        # {"name", "centre_lat", "centre_lon", "tile_size_m", "tiles_across", "cell_m"}, and optionally
-                   # "overview_cell_m", "lidar_survey", or for a city "boundary_relation", "margin_m", "osm_extract"
+                   # "overview_cell_m", "lidar_survey", "roofs" ("grid", the default, or "planes"), or for a city
+                   # "boundary_relation", "margin_m", "osm_extract"
   data/raw/        # what `streetkit fetch | sanitize | lidar | roofs` write, committed with SOURCES.json
   data/landmarks.csv, data/building-overrides.csv   # optional
 ```
@@ -75,8 +76,20 @@ target_link_libraries(my-game PRIVATE streetkit::streetkit strata::static)
 GPU (`tile_reader.h` needs Strata's headers and a thread library; `gamepad_sdl.h` needs SDL3's). Everything is in
 `namespace streetkit`, and the app layer in `streetkit::app`.
 
-Tiles also export to glTF 2.0 and OGC 3D Tiles 1.1 (`python -m streetkit.export`, with a CesiumJS viewer): see
-[docs/EXPORT.md](docs/EXPORT.md).
+More commands, all from the game's folder:
+
+```sh
+uv run streetkit export --format 3dtiles --viewer     # build/tiles -> build/export-3dtiles, glTF 2.0 or OGC 3D Tiles 1.1
+uv run streetkit transit --feed transfort_gtfs.zip    # buses on their GTFS timetables -> build/tiles/area.transit
+uv run --group lidar streetkit lidar                  # with "roofs": "planes", also keeps the building points
+```
+
+- `export` takes `--format gltf|3dtiles`, `--viewer` (a CesiumJS page, 3D Tiles only), `--geoid-offset-m` and
+  `--export-dir`; see [docs/EXPORT.md](docs/EXPORT.md). `python -m streetkit.export` still works.
+- `transit` clips a GTFS feed to the area; see [docs/TRANSIT.md](docs/TRANSIT.md). `python -m streetkit.transit` still works.
+- `"roofs": "planes"` in area.json makes `lidar` keep the lidar points over building footprints
+  (`data/raw/lidar-roofs.bin`, pinned in SOURCES.json) and `build` fit each roof to them where that beats the grid
+  roof; see [docs/ROOFS.md](docs/ROOFS.md). Without it, a build is the same as before.
 
 ## How the code is laid out
 
