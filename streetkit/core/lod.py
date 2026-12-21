@@ -25,10 +25,12 @@ KINDS = (BUILDINGS, ROADS, PATHS)
 ROOF_SLOPE = 0.3               # a face whose normal rises more than this is a roof, one within it is a wall
 FACADE_DETAIL_HEIGHT = 0.5     # walls shorter than this (cornices, trim) are detail, like the windows
 BOX_MIN_AREA = 40.0            # m2 of footprint kept at level 2; each level above asks four times more
+BOX_VERTICES_PER_CORNER = 5        # a box has four wall vertices and one roof vertex for each corner of its footprint
 BOX_FOUNDATION = 0.5           # boxes start this far below the wall's lowest point, so a slope shows no gap
 TREE_MIN_HEIGHT = 6.0          # trees thinner than this are dropped at level 1
 TREE_CLUSTER = 8.0             # metres: level 2 merges the trees of each such square into one
 LAST_TREE_LEVEL = 2
+BOX_VERTEX_BUDGET = 30000      # vertices of boxes a tile keeps, the biggest footprints first, so levels stay about as heavy as each other
 ROOF_COVERAGE = 0.95           # a tile's building error holds for this share of its roof area; spires and towers are the rest
 
 
@@ -193,16 +195,29 @@ def _covering_deviation(deviations: np.ndarray, weights: np.ndarray) -> float:
     return float(deviations[order][np.argmax(reached)])
 
 
+def _biggest_within_budget(footprints: list, min_area: float) -> list:
+    """The footprints of at least `min_area` m2, biggest first, as many as BOX_VERTEX_BUDGET vertices of boxes allow."""
+    rings = [_open(r) for r in footprints]
+    rings = [(abs(_ring_area(r)), i, r) for i, r in enumerate(rings) if len(r) >= 3]
+    rings = sorted((t for t in rings if t[0] >= min_area), key=lambda t: (-t[0], t[1]))
+    chosen, used = [], 0
+    for _, _, ring in rings:
+        used += BOX_VERTICES_PER_CORNER * len(ring)
+        if used > BOX_VERTEX_BUDGET:
+            break
+        chosen.append(ring)
+    return chosen
+
+
 def box_buildings(mesh: MeshData, footprints: list, min_area: float, ground_at) -> tuple:
     """Each footprint of at least `min_area` m2 as a box at the mean height of its roof. Returns (mesh, the footprints
     kept, how far in metres the roof strays from its box over ROOF_COVERAGE of the roof area of all the boxes). A footprint
     with no roof in the mesh is dropped."""
     index = _Triangles(mesh) if len(mesh) else None
     boxes, kept, strays, weights = [], [], [], []
-    for ring in footprints:
-        ring = _open(ring)
-        if index is None or len(ring) < 3 or abs(_ring_area(ring)) < min_area:
-            continue
+    for ring in _biggest_within_budget(footprints, min_area):
+        if index is None:
+            break
         near = index.near(ring.min(axis=0) - 0.7, ring.max(axis=0) + 0.7)
         centres = index.centre[near][:, [0, 2]]
         roofs = near[index.roof[near] & points_in_ring(centres[:, 0], centres[:, 1], ring)]

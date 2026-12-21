@@ -46,7 +46,8 @@ How the writer (`streetkit/core/lod.py`) makes a level from the one below it:
   wide there) and the meshes go. Levels above carry them only as colour.
 - **Buildings.** Level 1 drops the window faces (the glass colour) and wall faces under 0.5 m (cornices and trim).
   From level 2 each footprint of at least the minimum area becomes a box: walls from 0.5 m below the lowest wall
-  point to the area-weighted mean roof height, and a flat roof. Ridge and hip roofs are not kept; the deviation they
+  point to the area-weighted mean roof height, and a flat roof. A tile keeps the biggest footprints that fit 30,000 box vertices, so a level weighs about what
+  the one below it does. Ridge and hip roofs are not kept; the deviation they
   cause is counted in the error. A footprint with no roof in the mesh is dropped.
 - **Trees.** As the table says. A cluster stands as tall as its tallest tree and is as wide as its crowns together,
   up to 6 m.

@@ -92,3 +92,14 @@ def test_the_coarser_ground_is_every_other_sample_and_exact_on_a_slope():
 def test_a_missing_quadrant_clears_its_bit():
     t = slab(5, 2.0, lambda x, z: 0 * x)
     assert lod.coarsen({(0, 0): t}, 1, 0, 0).children == 1
+
+
+def test_a_tile_keeps_the_biggest_boxes_that_fit_its_vertex_budget(monkeypatch):
+    monkeypatch.setattr(lod, "BOX_VERTEX_BUDGET", 5 * 4 * 2)   # two four-cornered boxes
+    meshes, rings = [], []
+    for k, side in enumerate((8.0, 12.0, 10.0)):
+        mesh, ring = building(side, side, 4.0)
+        meshes.append((mesh, 30 * k, 0))
+        rings.append(ring + [30 * k, 0])
+    boxes, kept, _ = lod.box_buildings(lod.merge_meshes(meshes), rings, lod.BOX_MIN_AREA, lambda x, z: 0.0)
+    assert sorted(float(r[:, 0].max() - r[:, 0].min()) for r in kept) == [10.0, 12.0]
