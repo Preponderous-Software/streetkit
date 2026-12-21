@@ -77,6 +77,11 @@ uv run python tests/make_fixture.py build/fixture     # a tiny tile set for the 
 cmake -S . -B build && cmake --build build -j4 && ctest --test-dir build
 ```
 
+## Where it is going
+
+[docs/ROADMAP.md](docs/ROADMAP.md) lists the planned work: ports and adapters, any place on Earth, levels of detail for
+whole regions ([docs/TILES-v2.md](docs/TILES-v2.md)), finer roofs and roads, exporters, and a living world.
+
 ## Limits
 
 - Areas are in UTM zone 13N (EPSG:32613), which covers Colorado; other zones need `geo.py` to take the zone from
