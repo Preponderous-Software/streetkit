@@ -35,6 +35,10 @@ Collins.
   `streetkit/adapters/streetkit_tiles.py` and read by `src/tile.cpp`.
 - **C++.** `include/streetkit/`: the tile and manifest reader, which tiles to stream, a walker that walks, jumps, flies
   and rides a bike, and views for street signs, named places, night lights and the bike's handlebars.
+- **An app layer.** `include/streetkit/app/` (`namespace streetkit::app`): what a game's app shell shares with the next
+  one. Scripted input for tests (`script.h`), the controller (`gamepad.h`, `gamepad_sdl.h`), text size and wrapping
+  (`ui_metrics.h`), the saved view settings every game has (`view_settings.h`), the tile reader thread
+  (`tile_reader.h`) and the load pacer (`load_pacer.h`). A game adds its screens and a short `main()`.
 
 ## Using it
 
@@ -68,7 +72,8 @@ target_link_libraries(my-game PRIVATE streetkit::streetkit strata::static)
 ```
 
 `tile_stream.h` and the `*_view.h` headers draw with Strata, so the game provides `strata::static`; the rest needs no
-GPU. Everything is in `namespace streetkit`.
+GPU (`tile_reader.h` needs Strata's headers and a thread library; `gamepad_sdl.h` needs SDL3's). Everything is in
+`namespace streetkit`, and the app layer in `streetkit::app`.
 
 Tiles also export to glTF 2.0 and OGC 3D Tiles 1.1 (`python -m streetkit.export`, with a CesiumJS viewer): see
 [docs/EXPORT.md](docs/EXPORT.md).
