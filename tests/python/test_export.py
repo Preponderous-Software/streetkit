@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from streetkit.export.__main__ import export
-from streetkit.export.georef import Georeference
+from streetkit.export import georef
+from streetkit.export.georef import Georeference, geoid_undulation
 from streetkit.export.glb import GlbBuilder
 from streetkit.export.tile_reader import read_tile, read_tile_set
 from streetkit.export.tile_to_glb import terrain_mesh, tile_to_glb, tree_mesh
@@ -117,7 +118,7 @@ def test_tile_transform_puts_the_origin_on_the_ground_with_up_away_from_the_eart
 def test_tileset_covers_every_tile_where_it_sits_on_earth(tiles):
     manifest, paths = read_tile_set(tiles)
     extents = {k: tile_extent(read_tile(p)) for k, p in zip(manifest.keys, paths)}
-    tileset = write_tileset(manifest, extents, lambda key: f"{key[0]}_{key[1]}.glb")
+    tileset = write_tileset(manifest, extents, lambda key: f"{key[0]}_{key[1]}.glb", geoid_offset_m=0.0)
     assert tileset["asset"]["version"] == "1.1"
     children = tileset["root"]["children"]
     assert len(children) == 4 and all(c["content"]["uri"].endswith(".glb") for c in children)
@@ -128,7 +129,7 @@ def test_tileset_covers_every_tile_where_it_sits_on_earth(tiles):
 
 
 def test_export_writes_glb_tileset_and_viewer(tiles, tmp_path):
-    export(tiles, tmp_path, "3dtiles", viewer=True)
+    export(tiles, tmp_path, "3dtiles", viewer=True, geoid_offset_m=0.0)
     assert len(list(tmp_path.glob("*.glb"))) == 4
     assert json.loads((tmp_path / "tileset.json").read_text())["root"]["children"]
     assert "tileset.json" in (tmp_path / "index.html").read_text()
@@ -137,3 +138,35 @@ def test_export_writes_glb_tileset_and_viewer(tiles, tmp_path):
 def test_gltf_export_writes_no_tileset(tiles, tmp_path):
     export(tiles, tmp_path, "gltf", viewer=False)
     assert len(list(tmp_path.glob("*.glb"))) == 4 and not (tmp_path / "tileset.json").exists()
+
+
+def _tileset_at(tiles, **kwargs):
+    manifest, paths = read_tile_set(tiles)
+    extents = {k: tile_extent(read_tile(p)) for k, p in zip(manifest.keys, paths)}
+    return manifest, write_tileset(manifest, extents, lambda key: f"{key[0]}_{key[1]}.glb", **kwargs)
+
+
+def test_geoid_offset_lowers_the_whole_tileset_by_the_undulation(tiles):
+    _, level = _tileset_at(tiles, geoid_offset_m=0.0)
+    _, lowered = _tileset_at(tiles, geoid_offset_m=-16.8)
+    low0, high0 = level["root"]["boundingVolume"]["region"][4:]
+    low1, high1 = lowered["root"]["boundingVolume"]["region"][4:]
+    assert (low1 - low0, high1 - high0) == pytest.approx((-16.8, -16.8))
+    up = np.array(level["root"]["children"][0]["transform"][8:11])
+    moved = np.array(lowered["root"]["children"][0]["transform"][12:15]) - np.array(level["root"]["children"][0]["transform"][12:15])
+    assert np.dot(moved, up) == pytest.approx(-16.8, abs=1e-6)
+
+
+def test_missing_geoid_grid_warns_and_uses_no_offset(tiles, monkeypatch):
+    monkeypatch.setattr(georef, "geoid_undulation", lambda lon, lat: None)
+    with pytest.warns(UserWarning, match="geoid"):
+        _, tileset = _tileset_at(tiles)
+    _, level = _tileset_at(tiles, geoid_offset_m=0.0)
+    assert tileset["root"]["boundingVolume"] == level["root"]["boundingVolume"]
+
+
+def test_geoid_undulation_in_colorado_is_about_minus_17_metres():
+    offset = geoid_undulation(-105.07, 40.58)
+    if offset is None:
+        pytest.skip("the GEOID18 grid could not be fetched (no network)")
+    assert offset == pytest.approx(-16.8, abs=1.0)
