@@ -111,6 +111,8 @@ public:
     const Solids& solids() const { return solids_; }
     const std::vector<StrataRenderItem>& trees() const { return trees_; }
 
+    // Whether the tile is in memory, drawn or not.
+    bool resident(const v2::TileId& id) const { return resident_.count(id) != 0; }
     // True when a tile is in memory over (x, z), at any level.
     bool walkable(float x, float z) const { return finestAt(x, z) != nullptr; }
     // The ground there, from the finest tile in memory over it; 0 where there is none.
@@ -210,10 +212,26 @@ private:
         blocked_ = false;
     }
 
-    static std::set<v2::TileId> keepSet(const v2::LodPlan& plan) {
+    // What stays in memory: the tiles drawn, the cut, and the tiles between a drawn tile and the cut below it. Those last are
+    // the finer ones that arrived before their siblings: dropped, they would be fetched again as soon as the plan drew them.
+    std::set<v2::TileId> keepSet(const v2::LodPlan& plan) const {
+        const std::set<v2::TileId> draw(plan.draw.begin(), plan.draw.end());
         std::set<v2::TileId> keep(plan.cut.begin(), plan.cut.end());
-        keep.insert(plan.draw.begin(), plan.draw.end());
+        keep.insert(draw.begin(), draw.end());
+        for (const v2::TileId& leaf : plan.cut) {
+            for (v2::TileId at = leaf; at.level + 1 < root_.levels;) {
+                at = at.parent();
+                if (resident_.count(at) && hasDrawnAncestorOrSelf(at, draw)) keep.insert(at);
+            }
+        }
         return keep;
+    }
+
+    bool hasDrawnAncestorOrSelf(v2::TileId at, const std::set<v2::TileId>& draw) const {
+        for (;; at = at.parent()) {
+            if (draw.count(at)) return true;
+            if (at.level + 1 >= root_.levels) return false;
+        }
     }
 
     static bool wantsLoad(const v2::LodPlan& plan, const v2::TileId& id) {
@@ -234,7 +252,15 @@ private:
         if (r.id.level == 0) solids_.remove({r.id.ix, r.id.iy});
     }
 
-    // Asks the source for the tiles the plan wants, nearest the camera's need first, and collects what has arrived.
+    // The plan's loads, coarsest level first and then as the plan ranks them: a view fills in from the top tile down, so the
+    // first picture is small and every later one has something under it.
+    static std::vector<v2::TileRequest> loadOrder(const v2::LodPlan& plan) {
+        std::vector<v2::TileRequest> order = plan.load;
+        std::stable_sort(order.begin(), order.end(), [](const v2::TileRequest& a, const v2::TileRequest& b) { return a.id.level > b.id.level; });
+        return order;
+    }
+
+    // Asks the source for the tiles the plan wants and collects what has arrived.
     void requestTiles(const v2::LodPlan& plan) {
         for (auto it = requested_.begin(); it != requested_.end();) {
             std::vector<char> bytes;
@@ -248,7 +274,7 @@ private:
             else if (wantsLoad(plan, it->first)) arrive(it->first, std::move(bytes));
             it = requested_.erase(it);
         }
-        for (const v2::TileRequest& want : plan.load) {
+        for (const v2::TileRequest& want : loadOrder(plan)) {
             if (requested_.size() + arrived_.size() >= static_cast<size_t>(config_.maxRequests)) break;
             if (isLoading(want.id) || failedTiles_.count(want.id)) continue;
             requested_[want.id] = want.hash;
@@ -299,7 +325,7 @@ private:
 
     // Parses the first tile of the plan's loads that has arrived and begins its upload, if Strata has room for all of it.
     bool startNext(const v2::LodPlan& plan) {
-        for (const v2::TileRequest& want : plan.load) {
+        for (const v2::TileRequest& want : loadOrder(plan)) {
             const auto bytes = arrived_.find(want.id);
             if (bytes == arrived_.end()) continue;
             Tile tile;
@@ -310,11 +336,28 @@ private:
                 continue;
             }
             TileUpload upload(std::move(tile), offsetX(want.id), offsetZ(want.id), config_.terrainBands, linear_);
-            if (meshCount_ + upload.meshesNeeded() + config_.reservedMeshes > STRATA_MAX_MESHES) return blocked_ = true, false;
+            if (!makeRoom(upload.meshesNeeded())) return blocked_ = true, false;
             pending_.emplace(Pending{want.id, std::move(upload)});
             return true;
         }
         return false;
+    }
+
+    // Frees meshes for a tile of `needed` by dropping tiles that are held but not drawn, the finest first (they are the
+    // cheapest to fetch again). False when even all of those would not make room.
+    bool makeRoom(int needed) {
+        auto fits = [&] { return meshCount_ + needed + config_.reservedMeshes <= STRATA_MAX_MESHES; };
+        const std::set<v2::TileId> shown(drawn_.begin(), drawn_.end());
+        std::vector<v2::TileId> hidden;
+        for (const auto& entry : resident_)
+            if (!shown.count(entry.first)) hidden.push_back(entry.first);
+        std::sort(hidden.begin(), hidden.end());   // by level, so the finest come first
+        for (const v2::TileId& id : hidden) {
+            if (fits()) break;
+            release(resident_.at(id));
+            resident_.erase(id);
+        }
+        return fits();
     }
 
     // The GPU has the tile's meshes; what stays is its heights, its trees as render items and its outlines for walking.

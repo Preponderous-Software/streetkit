@@ -43,6 +43,11 @@ endif()
 
 if(EMSCRIPTEN)
   target_link_options(streetkit INTERFACE -sFETCH)   # emscripten_fetch_transport.h
+  if(PROJECT_IS_TOP_LEVEL)   # CI: the library, the fetch transport and zstd build for the browser; run with node
+    add_executable(web_smoke tests/web/web_smoke.cpp)
+    target_link_libraries(web_smoke PRIVATE streetkit)
+    target_link_options(web_smoke PRIVATE -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+  endif()
 endif()
 
 option(STREETKIT_BUILD_TESTS "Build streetkit's unit tests" ${PROJECT_IS_TOP_LEVEL})

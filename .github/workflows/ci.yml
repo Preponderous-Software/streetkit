@@ -38,3 +38,25 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel
           ctest --test-dir build -C Release --output-on-failure
+
+  web:
+    name: Browser build (Emscripten)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Set up emsdk 6.0.11 (Strata's pin)
+        run: |
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 6.0.11
+          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.11
+      - name: Fixture tiles, format v2 with zstd
+        run: |
+          uv run --python 3.12 python tests/make_fixture.py build/fixture
+          uv run --python 3.12 python -m streetkit.tiles_v2 build/fixture build/fixture_v2z --subtree-levels 2 --compression zstd
+      - name: Build for the browser and read a zstd tile in wasm
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release -Wno-dev -DSTREETKIT_BUILD_TESTS=OFF
+          cmake --build build-web -j "$(nproc)"
+          node build-web/web_smoke.js "$(find build/fixture_v2z/t -name '*.tile' | head -1)"

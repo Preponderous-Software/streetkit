@@ -128,7 +128,7 @@ struct Flight {
     void frame(float x, float y, float z) {
         CHECK(stream.update(x, y, z, kUploadBudgetMs));
         ++frames;
-        topLoaded = topLoaded || !stream.drawn().empty();
+        topLoaded = topLoaded || stream.resident(root.root);   // before it, a finer tile may be the only one in and cover less
         if (topLoaded) {
             checkCoverage(x, z, y - stream.groundAt(x, z));
             CHECK(!stream.drawn().empty());

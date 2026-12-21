@@ -1,7 +1,8 @@
 # Tile format v2
 
-Status: the manifests and the client selection (`manifest_v2.h`, `lod.h`) and the Python writer
-(`python -m streetkit.tiles_v2`) are implemented; the C++ tile reader for the v2 header is not. For P3 in
+Status: implemented end to end. The Python writer (`python -m streetkit.tiles_v2`), the C++ reader (`parseTile`, with
+zstd), the manifests and client selection (`manifest_v2.h`, `lod.h`), the sources (directory and HTTP) and the stream
+that draws it (`stream_v2.h`). For P3 in
 [ROADMAP.md](ROADMAP.md). Version 1 (`OTWTILE1`, documented at the top of `streetkit/adapters/streetkit_tiles.py`) stays
 readable throughout.
 
@@ -92,6 +93,7 @@ subtree_levels <count>
 compression <none | zstd>      (optional, none when absent)
 root <L> <ix> <iy> <hash>
 subtree <L> <ix> <iy> <hash>
+world <hash>                    (optional: the world file, below)
 ```
 
 `root` is the top tile (level `levels - 1`) and its content hash. `subtree` is the manifest of the subtree rooted at
@@ -132,14 +134,53 @@ header   := "SKTILE02" u32 version  i32 level ix iy  f32 size cell geometric_err
 The body is laid out as in v1. Two changes:
 - `extension := u32 tag u32 bytes <bytes>` blocks let later features add data without a format bump (eras, transit
   stops, road markings, a game's own overlay meshes). A reader skips any tag it does not know.
-- Tiles may be compressed as whole files (zstd), not per field, and the manifest records the stored size. The
-  writer does not compress yet, because the C++ side has no decoder: the root manifest says `compression none`, and a
-  zstd step arrives together with the decoder. A tile written with zstd starts with the zstd frame magic, not
-  `SKTILE02`.
+- With `compression zstd` each tile is stored as one zstd frame of the whole file, not per field, with the content size in the
+  frame header. A stored tile starts with the zstd frame magic (`28 B5 2F FD`) instead of `SKTILE02`. Names and the manifests'
+  `bytes` are of the stored bytes, so what a client downloads is what the manifest says. The Python writer uses level 12
+  (`pip install 'streetkit[zstd]'`, `--compression zstd`); the C++ reader (`parseTile`) decompresses a frame it is given
+  whatever the manifest says, and zstd is fetched by CMake (`STREETKIT_WITH_ZSTD`, on by default, pinned to v1.5.6; it is
+  plain C and built from source under Emscripten too, about 100 KB of wasm).
 - The skirt is a fourth mesh (kind 3) after the buildings (0), roads (1) and paths (2). The mesh budget's "three
   meshes a tile" becomes four.
-- Everything else of a v1 set that is not a tile (street names, places, the start position) is not in the v2 files
-  yet; they will be a content-addressed file of their own, named from the root manifest.
+
+## World file
+
+Street names, signs, places and the start position of a v1 set live in its manifest; a v2 set keeps them in one file named
+from the root manifest, `w/<2 hex>/<hash>.world`, with the same hash rule as tiles. It is small (a city's is a few hundred
+KB), is stored with the same compression as the tiles, and is read once, before streaming starts, so it is not part of the
+subtree walk. A side file, not the root manifest, because the root manifest is the one file that is fetched again on every
+visit and has to stay a few hundred bytes.
+
+```
+streetkit-world 1
+latitude <degrees>
+start <east> <north>
+street <id> <name>
+road <street id> <east> <north> <east> <north> ...
+sign <east> <north> <street a> <street b>
+place <east> <north> <name>|<sentence>
+```
+
+These are the lines of the v1 manifest of the same names, in grid metres, in any order; a reader rejects any other line. A set
+built from a v1 folder gets them copied from it. `fetchWorld` (`set_loading.h`) reads it; a root manifest with no `world`
+line has none.
+
+## Serving
+
+A set is static files and needs no server logic. Give each kind of file its own lifetime:
+
+| Path | Cache-Control | Why |
+|---|---|---|
+| `t/`, `m/`, `w/` | `public, max-age=31536000, immutable` | the name is the hash of the bytes, so a file never changes |
+| `manifest2.txt` | `public, max-age=60` | the one file a rebuild changes; a stale copy still works while the files it names are kept |
+
+Do not add gzip or brotli to tiles: zstd has done it. Send `Access-Control-Allow-Origin` if the page is on another origin than
+the tiles. A rebuild uploads only the files whose names are new, then `manifest2.txt` last; old files may be deleted once no
+page can still hold the old root manifest (a day is plenty).
+
+`HttpTileSource` (`http_tile_source.h`) builds the URLs and `EmscriptenFetchTransport` carries them with the page's own
+`fetch`, so the browser's HTTP cache does the keeping. A game links `streetkit` under Emscripten, which adds `-sFETCH`.
+Native games use `DirectoryTileSource`.
 
 ## Client selection
 
@@ -155,14 +196,24 @@ The body is laid out as in v1. Two changes:
    `(mesh_limit - reserved - night meshes) / (terrain bands + 3)`. When the wanted cut is larger, the farthest tile is
    merged into its parent (with its siblings) until it fits.
 5. A subtree whose manifest is not loaded is fetched, nearest first, and its parent stays drawn meanwhile.
+6. When the camera moves away and the cut becomes coarser, the finer tiles stay drawn until the coarse tile is ready, so a
+   climb has no holes either way.
 
 The walker's ground height always comes from the finest tile loaded under it.
+
+`StreamV2` (`stream_v2.h`) is the client that does this against Strata: each `update` plans, fetches the subtree manifests and
+tiles the plan asks for (a few at a time, through any `TileSource`), uploads one tile at a time inside the frame's time budget,
+shows the tiles the plan draws and hides those it wants but cannot yet draw (they are complete tiles waiting for their
+siblings), and drops what the cut no longer needs. A tile takes a mesh for each band of its ground, one each for buildings,
+roads and paths, and one for its skirt (`mesh_budget.h`: four besides the ground). Room for eight tiles is kept free in
+Strata's 256 meshes so that a tile can be replaced by its four children without a gap. Not yet in it: the night meshes.
 
 ## Open questions
 
 - **Merged blocks at levels 3 and up.** The writer drops the small footprints and keeps boxes. A footprint union per
   city block would keep dense districts as solid masses; Shapely is the likely dependency, as an optional extra.
 - **Ridge roofs on boxes** at levels 2 and up.
-- **zstd in the browser build.** It needs a wasm decoder, about 100 KB.
+- **zstd in the browser build.** The CMake build compiles zstd's C sources, which Emscripten handles; this repository's CI has
+  no Emscripten job yet, so the web build is not tested here.
 - **Memory.** The converter holds one level and the next in memory, which is fine for a city and not for a state; the
   level 0 tiles would have to be read from disk as each parent needs them.
