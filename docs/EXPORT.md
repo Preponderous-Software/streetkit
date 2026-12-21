@@ -51,6 +51,8 @@ so grid convergence away from a zone's central meridian is handled. Each tile's 
 frame. The root is a `region` (radians, metres) with `refine: ADD` and no content; every tile is a leaf with
 `geometricError` 0, so a tile loads when it is in view.
 
+Voxels for block games are documented separately in [VOXELS.md](VOXELS.md).
+
 ## Limits
 
 - Heights: USGS 3DEP elevation is NAVD88, an orthometric (sea level) height, and 3D Tiles wants heights above the
