@@ -1,6 +1,6 @@
 """Roof colours, sampled from aerial imagery.
 
-The imagery is used as a reference only: it is downloaded to build/fetched (never committed), and all that is kept
+The imagery is used as a reference only: it is downloaded to build/fetched (never committed) by an imagery source, and all that is kept
 is one colour a roof, the median of the clear pixels inside the footprint, in data/raw/roof-colours.csv. Pixels
 under a tree (by the lidar) and pixels in deep shadow are left out. Nothing from the image is drawn on a surface.
 """
@@ -8,66 +8,21 @@ under a tree (by the lidar) and pixels in deep shadow are left out. Nothing from
 from __future__ import annotations
 
 import csv
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 import numpy as np
 
-from .geo import UTM_EPSG, Area
-from .lidar import grid_bounds
+from .area import Area
+from .lidar import edge_distance, grid_bounds
 from .mesh import clean_ring, points_in_ring
 
-NAIP = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage"
-PIXEL = 0.6
 FILE = "roof-colours.csv"
-
-
-def fetch_image(area: Area, fetched: Path, pieces: int = 3) -> Path:
-    """The aerial image over the area, fetched in pieces (the service times out on one large request)."""
-    import tifffile
-
-    w, s, e, n = grid_bounds(area)
-    path = fetched / "naip.tif"
-    if path.exists():
-        return path
-    fetched.mkdir(parents=True, exist_ok=True)
-    side = int(round((e - w) / PIXEL / pieces))
-    span = (e - w) / pieces
-    rows = []
-    for j in range(pieces):
-        row = []
-        for i in range(pieces):
-            box = (w + i * span, n - (j + 1) * span, w + (i + 1) * span, n - j * span)
-            query = {"bbox": ",".join(f"{v:.2f}" for v in box), "bboxSR": UTM_EPSG, "imageSR": UTM_EPSG,
-                     "size": f"{side},{side}", "format": "tiff", "pixelType": "U8", "bandIds": "0,1,2",
-                     "interpolation": "RSP_BilinearInterpolation", "f": "image"}
-            piece = fetched / f"naip-{j}-{i}.tif"
-            if not piece.exists():
-                req = urllib.request.Request(NAIP + "?" + urllib.parse.urlencode(query),
-                                             headers={"User-Agent": "streetkit/0.1 (open data 3D map)"})
-                for attempt in range(4):   # the service is slow and often times out
-                    try:
-                        with urllib.request.urlopen(req, timeout=300) as r:
-                            piece.write_bytes(r.read())
-                        break
-                    except urllib.error.HTTPError:
-                        if attempt == 3:
-                            raise
-            image = tifffile.imread(piece)
-            row.append(np.moveaxis(image, 0, -1) if image.shape[0] == 3 else image)
-        rows.append(np.concatenate(row, axis=1))
-    tifffile.imwrite(path, np.concatenate(rows, axis=0))
-    return path
 
 
 def sample(image: np.ndarray, bounds, ring: np.ndarray, lidar=None) -> tuple | None:
     """Median colour of a footprint's clear pixels, or None when too few are clear."""
     w, s, e, n = bounds
     px = (e - w) / image.shape[1]
-    from .lidar import edge_distance
-
     c0, c1 = int((ring[:, 0].min() - w) / px), int((ring[:, 0].max() - w) / px) + 1
     r0, r1 = int((n - ring[:, 1].max()) / px), int((n - ring[:, 1].min()) / px) + 1
     c0, r0, c1, r1 = max(c0, 0), max(r0, 0), min(c1, image.shape[1]), min(r1, image.shape[0])
@@ -88,12 +43,7 @@ def sample(image: np.ndarray, bounds, ring: np.ndarray, lidar=None) -> tuple | N
     return tuple(int(round(v)) for v in np.median(rgb, axis=0))
 
 
-def sample_roofs(area: Area, osm, image_path: Path, raw: Path, lidar=None) -> Path:
-    import tifffile
-
-    image = tifffile.imread(image_path)
-    if image.shape[0] == 3:
-        image = np.moveaxis(image, 0, -1)
+def sample_roofs(area: Area, osm, image: np.ndarray, raw: Path, lidar=None) -> Path:
     bounds = grid_bounds(area)
     path = raw / FILE
     with open(path, "w", newline="") as f:

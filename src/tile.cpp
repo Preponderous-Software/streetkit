@@ -83,7 +83,7 @@ bool loadOverview(const std::string& path, Overview& o, std::string* error) {
     return false;
 }
 
-// overview.bin, as streetkit/tiles.py writes it: "PDROVER1", version, cols, rows, cell, east, north, heights, colours.
+// overview.bin, as streetkit/adapters/streetkit_tiles.py writes it: "PDROVER1", version, cols, rows, cell, east, north, heights, colours.
 bool parseOverview(const uint8_t* data, size_t size, Overview& o, std::string* error) {
     auto fail = [&](const char* what) {
         if (error) *error = what;
