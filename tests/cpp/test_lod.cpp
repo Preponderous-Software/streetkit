@@ -154,6 +154,10 @@ void testManifestRoundTrip() {
     CHECK(parseRootManifest(writeRootManifest(w.root), back, &error));
     CHECK(back.name == "synthetic" && back.epsg == 32613 && back.tileSize == kTile && back.levels == kLevels);
     CHECK(back.root == w.root.root && back.rootHash == w.root.rootHash && back.top.hash == w.root.top.hash);
+    CHECK(back.compression == "none");
+    RootManifest zstd = w.root;
+    zstd.compression = "zstd";
+    CHECK(parseRootManifest(writeRootManifest(zstd), back, &error) && back.compression == "zstd");
 
     TileEntry t = entryOf({2, 1, 0});
     t.geometricError = 12.34567f, t.minHeight = -3.5f, t.maxHeight = 1601.25f, t.bytes = 4000000000u, t.children = 9;
@@ -197,6 +201,7 @@ void testMalformedRootManifest() {
     CHECK(!parseRootManifest("streetkit-manifest 1\n", m));
     CHECK(rootRejects("streetkit-manifest 2", "streetkit-manifest 3"));
     CHECK(rootRejects("epsg 32613", "epsg abc"));
+    CHECK(rootRejects("compression none", "compression lz4"));
     CHECK(rootRejects("epsg 32613\n", ""));                     // missing line
     CHECK(rootRejects("levels 4", "levels 4\nlevels 4"));       // repeated
     CHECK(rootRejects("tile_size 500", "tile_size -1"));

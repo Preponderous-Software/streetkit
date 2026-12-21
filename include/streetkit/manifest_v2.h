@@ -67,6 +67,7 @@ struct RootManifest {
     int levels = 0;
     double datum = 0;
     int subtreeLevels = 0;
+    std::string compression = "none";   // how the tile files are compressed: "none", or "zstd" for whole-file zstd
     TileId root;              // the top tile
     std::string rootHash;
     SubtreeRef top;           // the subtree rooted at `root`
@@ -151,7 +152,9 @@ inline bool fail(std::string* error, const std::string& why) {
     return false;
 }
 
-enum RootField { kName, kEpsg, kTileSize, kLevels, kDatum, kSubtreeLevels, kRoot, kSubtree, kRootFieldCount };
+// kCompression is the one optional line, and comes last so that the required ones are the first kRequiredRootFields.
+enum RootField { kName, kEpsg, kTileSize, kLevels, kDatum, kSubtreeLevels, kRoot, kSubtree, kCompression, kRootFieldCount };
+constexpr int kRequiredRootFields = kCompression;
 
 inline bool readRootLine(const std::string& key, const std::string& line, const std::vector<std::string>& f, RootManifest& m) {
     if (key == "epsg") return f.size() == 2 && toInt(f[1], m.epsg) && m.epsg > 0;
@@ -159,6 +162,7 @@ inline bool readRootLine(const std::string& key, const std::string& line, const 
     if (key == "levels") return f.size() == 2 && toInt(f[1], m.levels) && m.levels > 0;
     if (key == "datum") return f.size() == 2 && toFinite(f[1], m.datum);
     if (key == "subtree_levels") return f.size() == 2 && toInt(f[1], m.subtreeLevels) && m.subtreeLevels > 0;
+    if (key == "compression") return f.size() == 2 && (f[1] == "none" || f[1] == "zstd") && ((m.compression = f[1]), true);
     if (key == "root") return f.size() == 5 && toTileId(f, 1, m.root) && isHash(f[4]) && ((m.rootHash = f[4]), true);
     if (key == "subtree") return f.size() == 5 && toTileId(f, 1, m.top.root) && isHash(f[4]) && ((m.top.hash = f[4]), true);
     if (key == "name") {
@@ -171,7 +175,7 @@ inline bool readRootLine(const std::string& key, const std::string& line, const 
 }
 
 inline int rootFieldIndex(const std::string& key) {
-    static const char* names[] = {"name", "epsg", "tile_size", "levels", "datum", "subtree_levels", "root", "subtree"};
+    static const char* names[] = {"name", "epsg", "tile_size", "levels", "datum", "subtree_levels", "root", "subtree", "compression"};
     for (int i = 0; i < kRootFieldCount; ++i)
         if (key == names[i]) return i;
     return -1;
@@ -192,7 +196,8 @@ inline bool parseRootManifest(const std::string& text, RootManifest& out, std::s
         if (!seen.insert(field).second) return failAt(error, number, "repeated '" + f[0] + "'");
         if (!readRootLine(f[0], line, f, m)) return failAt(error, number, "bad '" + f[0] + "' line");
     }
-    if (static_cast<int>(seen.size()) != kRootFieldCount) return fail(error, "a required line is missing");
+    for (int field = 0; field < kRequiredRootFields; ++field)
+        if (!seen.count(field)) return fail(error, "a required line is missing");
     if (m.root.level != m.levels - 1) return fail(error, "root is not at level levels - 1");
     if (!(m.top.root == m.root)) return fail(error, "subtree is not rooted at the root tile");
     out = m;
@@ -208,7 +213,7 @@ inline std::string formatNumber(double v) {
 inline std::string writeRootManifest(const RootManifest& m) {
     std::ostringstream out;
     out << kRootHeader << "\nname " << m.name << "\nepsg " << m.epsg << "\ntile_size " << formatNumber(m.tileSize) << "\nlevels " << m.levels
-        << "\ndatum " << formatNumber(m.datum) << "\nsubtree_levels " << m.subtreeLevels << "\nroot " << m.root.level << ' ' << m.root.ix << ' '
+        << "\ndatum " << formatNumber(m.datum) << "\nsubtree_levels " << m.subtreeLevels << "\ncompression " << m.compression << "\nroot " << m.root.level << ' ' << m.root.ix << ' '
         << m.root.iy << ' ' << m.rootHash << "\nsubtree " << m.top.root.level << ' ' << m.top.root.ix << ' ' << m.top.root.iy << ' ' << m.top.hash
         << '\n';
     return out.str();
