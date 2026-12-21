@@ -5,6 +5,10 @@ project(streetkit VERSION 0.1.0 LANGUAGES CXX)
 # and the views over a map (signs, places, night lights, a bike's handlebars). A game fetches this repository and
 # links `streetkit`; the headers that draw (tile_stream.h and the *_view.h) also need the game's Strata target,
 # strata::static, which streetkit does not fetch itself so that a game pins one Strata for everything.
+#
+# include/streetkit/app/ (namespace streetkit::app) is the layer a game's app shell is built from: scripted input, the
+# controller, text size, saved view settings, the tile reader thread and the load pacer. A game adds a window, its own
+# screens and a short main().
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +35,14 @@ if(STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   add_executable(test_lod tests/cpp/test_lod.cpp)
   target_link_libraries(test_lod PRIVATE streetkit)
   add_test(NAME lod COMMAND test_lod)
+
+  # The app layer (include/streetkit/app): what the games built on streetkit share around the library.
+  add_executable(test_app tests/cpp/test_app.cpp)
+  target_link_libraries(test_app PRIVATE streetkit)
+  if(NOT MSVC)
+    target_compile_options(test_app PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME app COMMAND test_app)
 endif()
 
 # Stream (tile_stream.h) draws, so its tests need Strata and a headless surface: Strata is fetched here, pinned in
@@ -54,6 +66,13 @@ if(STREETKIT_BUILD_STREAM_TESTS AND STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   if(NOT MSVC)
     target_compile_options(test_stream PRIVATE -Wall -Wextra)
   endif()
+  find_package(Threads REQUIRED)  # the app layer's tile reader
+  add_executable(test_tile_reader tests/cpp/test_tile_reader.cpp)
+  target_link_libraries(test_tile_reader PRIVATE streetkit strata::static Threads::Threads)
+  if(NOT MSVC)
+    target_compile_options(test_tile_reader PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME tile_reader COMMAND test_tile_reader ${CMAKE_CURRENT_BINARY_DIR}/fixture)
   add_test(NAME stream COMMAND test_stream)
   set_tests_properties(stream PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
