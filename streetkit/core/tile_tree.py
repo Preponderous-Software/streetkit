@@ -78,8 +78,8 @@ class Subtrees:
 
 
 def root_manifest(name: str, epsg: int, tile_size: float, datum: float, levels: int, subtree_levels: int,
-                  top: Entry, top_subtree: str, compression: str) -> str:
+                  top: Entry, top_subtree: str, compression: str, world: str) -> str:
     lines = ["streetkit-manifest 2", f"name {name}", f"epsg {epsg}", f"tile_size {number(tile_size)}", f"levels {levels}",
              f"datum {number(datum)}", f"subtree_levels {subtree_levels}", f"compression {compression}",
-             f"root {top.level} {top.ix} {top.iy} {top.hash}", f"subtree {top.level} {top.ix} {top.iy} {top_subtree}"]
+             f"root {top.level} {top.ix} {top.iy} {top.hash}", f"subtree {top.level} {top.ix} {top.iy} {top_subtree}", f"world {world}"]
     return "\n".join(lines) + "\n"

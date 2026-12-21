@@ -3,8 +3,8 @@
     tile   := header heights colors mesh* footprint* tree* extension*
     header := "SKTILE02" u32 version  i32 level ix iy  f32 size cell geometric_error  i32 samples meshes footprints trees extensions
 
-The body is format v1's (adapters/streetkit_tiles.py) with the level's own skirt as one more mesh. Tiles are written
-uncompressed for now; the root manifest says so (`compression none`) and a zstd step can follow with the C++ decoder.
+The body is format v1's (adapters/streetkit_tiles.py) with the level's own skirt as one more mesh. With `compression
+zstd` each tile file, and the world file, is stored as one zstd frame; hashes and sizes are of the stored bytes.
 """
 
 from __future__ import annotations
@@ -29,10 +29,31 @@ V1_MAGICS = (V1_MAGIC, b"PDRTILE1")
 ROOT_MANIFEST = "manifest2.txt"
 HASH_DIGITS = 32
 STAGING = ".v1-staging"
+COMPRESSIONS = ("none", "zstd")
+ZSTD_LEVEL = 12   # about as small as level 19 on tiles, several times faster to write
+WORLD_WORDS = ("latitude", "start", "street", "road", "sign", "place")   # the v1 manifest lines that are not about tiles
+WORLD_HEADER = "streetkit-world 1"
 
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:HASH_DIGITS]
+
+
+def compress(data: bytes, compression: str) -> bytes:
+    """The bytes as stored under `compression`. The same input always gives the same output."""
+    if compression == "none":
+        return data
+    try:
+        import zstandard
+    except ImportError as e:
+        raise SystemExit("compression zstd needs the zstandard package: pip install 'streetkit[zstd]'") from e
+    return zstandard.ZstdCompressor(level=ZSTD_LEVEL, write_content_size=True).compress(data)
+
+
+def world_text(v1: Path) -> str:
+    """The streets, places and start position of a format v1 folder, as the world file of a v2 set."""
+    lines = (Path(v1) / "manifest.txt").read_text().splitlines()
+    return "\n".join([WORLD_HEADER] + [line for line in lines if line.partition(" ")[0] in WORLD_WORDS]) + "\n"
 
 
 def _padded(n: int) -> int:
@@ -106,12 +127,14 @@ def encode_tile(t: TileContent) -> bytes:
 
 
 class ContentStore:
-    """Files named by the hash of their bytes: t/<2 hex>/<hash>.tile and m/<2 hex>/<hash>.manifest under a folder."""
+    """Files named by the hash of their stored bytes: t/<2 hex>/<hash>.tile, m/<2 hex>/<hash>.manifest and
+    w/<2 hex>/<hash>.world under a folder. Tiles and the world file are compressed as `compression` says."""
 
-    def __init__(self, out: Path):
+    def __init__(self, out: Path, compression: str = "none"):
         self.out = out
+        self.compression = compression
 
-    def _put(self, folder: str, extension: str, data: bytes) -> str:
+    def _put(self, folder: str, extension: str, data: bytes) -> tuple:
         name = digest(data)
         path = self.out / folder / name[:2] / (name + extension)
         if not path.exists():   # the same name is the same bytes
@@ -119,13 +142,17 @@ class ContentStore:
             part = path.with_suffix(f".part{os.getpid()}")
             part.write_bytes(data)
             part.replace(path)
-        return name
+        return name, len(data)
 
-    def put_tile(self, data: bytes) -> str:
-        return self._put("t", ".tile", data)
+    def put_tile(self, data: bytes) -> tuple:
+        """(name, stored size) of the tile."""
+        return self._put("t", ".tile", compress(data, self.compression))
+
+    def put_world(self, text: str) -> str:
+        return self._put("w", ".world", compress(text.encode(), self.compression))[0]
 
     def put_manifest(self, text: str) -> str:
-        return self._put("m", ".manifest", text.encode())
+        return self._put("m", ".manifest", text.encode())[0]
 
     def write_root(self, text: str) -> None:
         (self.out / ROOT_MANIFEST).write_text(text)
@@ -135,8 +162,9 @@ class StreetkitTilesV2:
     """A TileSink writing format v2: the build's tiles go to a staging folder as format v1, and the manifest step turns
     them into the pyramid and removes the staging."""
 
-    def __init__(self, out: Path):
+    def __init__(self, out: Path, compression: str = "none"):
         self.out = out
+        self.compression = compression
         self.staging = out / STAGING
         self.v1 = StreetkitTiles(self.staging)
 
@@ -149,5 +177,5 @@ class StreetkitTilesV2:
     def write_manifest(self, area: Area, datum: float, sizes: dict, streets: list, overview: str) -> None:
         from ..tiles_v2 import convert
         self.v1.write_manifest(area, datum, sizes, streets, "")
-        convert(self.staging, self.out)
+        convert(self.staging, self.out, compression=self.compression)
         shutil.rmtree(self.staging)

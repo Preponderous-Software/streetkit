@@ -14,12 +14,14 @@ city = ["osmium>=4"]
 world = ["imagecodecs>=2024.1"]
 # Only for the tests that re-read a voxel export with a third-party NBT reader.
 voxel-test = ["nbtlib>=2"]
+# Only for writing tile format v2 with `--compression zstd`; the C++ reader brings its own decoder.
+zstd = ["zstandard>=0.22"]
 
 [project.scripts]
 streetkit = "streetkit.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pillow>=10"]
+dev = ["pytest>=8", "pillow>=10", "zstandard>=0.22"]
 # Only for `streetkit lidar`, which reads a survey's compressed point tiles; builds read the committed grid.
 lidar = ["laspy[lazrs]>=2.5"]
 
