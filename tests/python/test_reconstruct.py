@@ -2,11 +2,11 @@ import numpy as np
 import pytest
 
 from streetkit.mesh import Mesh
-from streetkit.reconstruct import Plane, Score, reconstruct_roof
-from streetkit.reconstruct.components import components
-from streetkit.reconstruct.detect import detect_planes
-from streetkit.reconstruct.grid import Grid
-from streetkit.reconstruct.plane import fit_plane
+from streetkit.core.reconstruct import Plane, Score, reconstruct_roof
+from streetkit.core.reconstruct.components import components
+from streetkit.core.reconstruct.detect import detect_planes
+from streetkit.core.reconstruct.grid import Grid
+from streetkit.core.reconstruct.plane import fit_plane
 
 RECT = np.array([[0.0, 0], [12, 0], [12, 8], [0, 8]])
 L_SHAPE = np.array([[0.0, 0], [14, 0], [14, 6], [7, 6], [7, 12], [0, 12]])

@@ -1,13 +1,13 @@
 # Roofs from the lidar points
 
-`streetkit.reconstruct` builds a roof from the survey's own points instead of the one-metre height raster. The raster
+`streetkit.core.reconstruct` builds a roof from the survey's own points instead of the one-metre height raster. The raster
 roof (`buildings.py`) fits a flat, gabled or hipped roof over rectangles; this package finds the roof planes that are
 actually in the points, cuts the footprint along them, and puts a vertical step wherever neighbouring faces differ
 in height. It is the classical geometry behind the Dutch 3DBAG / roofer pipeline, simplified. There are no trained
 models. Nothing in the build calls it yet: it is a library, a benchmark and tests.
 
 ```python
-from streetkit.reconstruct import reconstruct_roof
+from streetkit.core.reconstruct import reconstruct_roof
 
 roof = reconstruct_roof(ring, east, north, height, baseline=current.height_at)   # metres, height above the ground
 if roof is not None:
@@ -94,7 +94,7 @@ platforms and several levels, and each becomes a face. The RANSAC seed is fixed,
 
 ```
 uv run --python 3.12 --extra city --group lidar --with matplotlib python tools/roof_bench.py \
-    --ndsm <area>/data/raw/lidar-ndsm.tif --osm <area>/data/raw/osm-sample.osm --cache build/lidar-cache \
+    --area <area>/area.json --ndsm <area>/data/raw/lidar-ndsm.tif --osm <area>/data/raw/osm-sample.osm --cache build/lidar-cache \
     --render build/roofs [--lon L --lat L] [--only w171467898,...]
 ```
 

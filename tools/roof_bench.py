@@ -1,7 +1,7 @@
 """Compares streetkit's current roofs with plane roofs reconstructed from the lidar points, building by building.
 
     uv run --python 3.12 --extra city --group lidar python tools/roof_bench.py \
-        --ndsm ../old-town-walk/data/raw/lidar-ndsm.tif --osm ../old-town-walk/data/raw/osm-sample.osm \
+        --area ../old-town-walk/area.json --ndsm ../old-town-walk/data/raw/lidar-ndsm.tif --osm ../old-town-walk/data/raw/osm-sample.osm \
         --cache build/lidar-cache [--render build/roofs] [--half 150] [--lon L --lat L]
 
 The point tiles of the patch (default 300 m square around Old Town Square, Fort Collins; --lon/--lat move it) are downloaded once from
@@ -19,33 +19,42 @@ from pathlib import Path
 
 import numpy as np
 
-from streetkit import buildings as B
-from streetkit import lidar, osm
-from streetkit.geo import UTM_EPSG
-from streetkit.mesh import clean_ring, points_in_ring, signed_area
-from streetkit.reconstruct import Score, reconstruct_roof
+from streetkit.adapters.ndsm_tiff import read_lidar
+from streetkit.adapters.osm_xml_file import parse as parse_osm
+from streetkit.adapters.urllib_http import UrllibHttp
+from streetkit.adapters.usgs_lidar import UsgsLidar, _web_box
+from streetkit.adapters.utm_projection import UtmProjection
+from streetkit.core import buildings as B
+from streetkit.core.area import Area
+from streetkit.core.lidar import Lidar, edge_distance
+from streetkit.core.mesh import clean_ring, points_in_ring, signed_area
+from streetkit.core.osm_model import Feature
+from streetkit.core.reconstruct import Score, reconstruct_roof
+from streetkit.ports.projection import Projection
 
+BUCKETS = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/"
 OLD_TOWN_SQUARE = (-105.0761, 40.5877)
 NOISE = (7, 18)
 GROUND = 2
 MIN_ROOF_HEIGHT = 1.8              # metres above the ground below which points are not roof
 
 
-def load_points(cache: Path, centre_lonlat: tuple, half: float) -> tuple[np.ndarray, np.ndarray]:
-    """(x, y, z) of the patch's last-return points that are not ground or noise, in UTM, and its UTM centre."""
+def load_points(cache: Path, projection: Projection, centre_lonlat: tuple, half: float) -> tuple[np.ndarray, np.ndarray]:
+    """(x, y, z, is ground) of the patch's last-return points that are not noise, in the area's projection, and the
+    projected centre. The only network use of the benchmark."""
+    import laspy
     from pyproj import Transformer
 
-    import laspy
-
-    centre = np.array(Transformer.from_crs(4326, UTM_EPSG, always_xy=True).transform(*centre_lonlat))
+    centre = np.array(projection.to_projected(*centre_lonlat))
     kept = cache / f"patch-{centre_lonlat[0]:.4f}-{centre_lonlat[1]:.4f}-{int(half)}.npy"
     if kept.exists():
         return np.load(kept), centre
-    survey = lidar.find_survey(*centre_lonlat)
-    bucket = f"{lidar.BUCKETS}{survey}/"
-    box = lidar._web_box((*(centre - half - 20), *(centre + half + 20)))
-    files = lidar._download(bucket, lidar._nodes(bucket, [box]), cache / survey)
-    to_utm = Transformer.from_crs(3857, UTM_EPSG, always_xy=True)
+    usgs = UsgsLidar(UrllibHttp())
+    survey = usgs.find_survey(*centre_lonlat)
+    bucket = f"{BUCKETS}{survey}/"
+    box = _web_box((*(centre - half - 20), *(centre + half + 20)), projection.epsg)
+    files = usgs._download(bucket, usgs._nodes(bucket, [box]), cache / survey)
+    to_utm = Transformer.from_crs(3857, projection.epsg, always_xy=True)
     out = []
     for path in files:
         las = laspy.read(path)
@@ -79,7 +88,7 @@ class Current:
             rise = B.roof_shape(p.rects, p.angle, np.zeros(2), p.pitch, p.style, east, north)
             h = p.eave + np.nan_to_num(rise, nan=0.0)
         elif p.style == "skeleton":
-            h = p.eave + p.pitch * np.minimum(lidar.edge_distance(east, north, p.ring), self.skeleton_depth())
+            h = p.eave + p.pitch * np.minimum(edge_distance(east, north, p.ring), self.skeleton_depth())
         else:
             h = np.full(east.shape, p.eave)
         for corners, top in p.steps:
@@ -102,7 +111,7 @@ class Case:
     guarded: bool           # the reconstruction beat the current roof by enough to be used
 
 
-def ground_offset(x, y, z, ndsm: lidar.Lidar) -> float:
+def ground_offset(x, y, z, ndsm: Lidar) -> float:
     """Metres to subtract from z so heights match the committed grid's: the median of each metre cell's top point
     minus the grid's height there."""
     cell = (np.floor(x).astype(np.int64) * 100003 + np.floor(y).astype(np.int64))
@@ -111,7 +120,7 @@ def ground_offset(x, y, z, ndsm: lidar.Lidar) -> float:
     return float(np.median(z[top] - ndsm.at(x[top], y[top])))
 
 
-def building_cases(points: np.ndarray, centre: np.ndarray, ndsm: lidar.Lidar, features, half: float):
+def building_cases(points: np.ndarray, centre: np.ndarray, ndsm: Lidar, features, half: float):
     surface = points[points[:, 3] == 0]
     for f in features:
         for ring_utm in f.rings:
@@ -122,7 +131,7 @@ def building_cases(points: np.ndarray, centre: np.ndarray, ndsm: lidar.Lidar, fe
                 yield case
 
 
-def bench_one(f: osm.Feature, ring_utm: np.ndarray, surface: np.ndarray, centre: np.ndarray, ndsm: lidar.Lidar):
+def bench_one(f: Feature, ring_utm: np.ndarray, surface: np.ndarray, centre: np.ndarray, ndsm: Lidar):
     ring = clean_ring(ring_utm)
     plan = B.plan_building(ring, [], f.tags, f.osm_id, ndsm, lambda e, n: np.zeros_like(e), centre, 0.0)
     if plan.source != "lidar":
@@ -223,6 +232,7 @@ def render(cases: list[Case], folder: Path, only: list[str], count: int = 6) -> 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--area", type=Path, required=True, help="the area.json whose projection is used")
     ap.add_argument("--ndsm", type=Path, required=True)
     ap.add_argument("--osm", type=Path, required=True)
     ap.add_argument("--cache", type=Path, required=True)
@@ -232,9 +242,10 @@ def main() -> None:
     ap.add_argument("--render", type=Path, help="folder for pictures of the buildings the planes help most")
     ap.add_argument("--only", default="", help="comma-separated OSM ids to render instead")
     args = ap.parse_args()
-    points, centre = load_points(args.cache, (args.lon, args.lat), args.half)
-    features = [f for f in osm.parse([args.osm]).areas if "building" in f.tags and f.rings]
-    cases = list(building_cases(points, centre, lidar.Lidar(args.ndsm), features, args.half))
+    area = Area.load(args.area, UtmProjection)
+    points, centre = load_points(args.cache, area.projection, (args.lon, args.lat), args.half)
+    features = [f for f in parse_osm([args.osm], area.projection).areas if "building" in f.tags and f.rings]
+    cases = list(building_cases(points, centre, read_lidar(args.ndsm), features, args.half))
     report(cases)
     if args.render:
         render(cases, args.render, args.only.split(","))
