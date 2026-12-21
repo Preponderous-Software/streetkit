@@ -80,15 +80,18 @@ struct SubtreeRequest {
 };
 
 struct LodPlan {
+    std::vector<TileId> cut;                     // the tiles the view wants once everything is loaded: what to keep resident
     std::vector<TileId> draw;                    // together they cover the view exactly once
     std::vector<TileRequest> load;               // not ready, highest priority first
     std::vector<SubtreeRequest> fetchSubtrees;   // manifests to fetch, highest priority first
 };
 
-// The most tiles a view may draw: those that fit the mesh budget, never more than maxTiles.
+// The most tiles a view may draw: those that fit the mesh budget (a terrain, the buildings, roads, paths and the skirt
+// each), never more than maxTiles.
 inline int drawCapacity(const LodView& v) {
     const int night = kBudgetNightMeshes * kBudgetNightTiles;
-    const int fit = (v.budget.meshLimit - v.budget.reserved - night) / (v.budget.terrainBands + kBudgetOtherMeshes);
+    const int perTile = v.budget.terrainBands + kBudgetOtherMeshes + kBudgetSkirtMeshes;
+    const int fit = (v.budget.meshLimit - v.budget.reserved - night) / perTile;
     return std::max(1, std::min(fit, v.maxTiles));
 }
 
@@ -107,6 +110,7 @@ public:
             return finish();
         }
         const std::vector<TileId> cut = idealCut(*top);
+        idealCut_ = cut;
         cut_.insert(cut.begin(), cut.end());
         for (const TileId& id : cut)
             for (TileId at = id; at.level < top->id.level;) refined_.insert(at = at.parent());
@@ -179,9 +183,9 @@ private:
     // when a child's area is not complete. False when a hole is left (no ancestor to fall back to is ready either).
     bool cover(const TileId& id, std::vector<TileId>& draw) {
         if (cut_.count(id)) {
-            if (!ready_.count(id)) return want(id), false;
-            draw.push_back(id);
-            return true;
+            if (ready_.count(id)) return draw.push_back(id), true;
+            want(id);
+            return coverFromBelow(id, draw);
         }
         const size_t mark = draw.size();
         bool complete = true;
@@ -192,6 +196,21 @@ private:
         if (!ready_.count(id)) return want(id), false;
         draw.resize(mark);
         draw.push_back(id);
+        return true;
+    }
+
+    // Draws what is ready below a tile that is not, so that a camera moving away keeps the fine tiles on screen until the
+    // coarse one is in. False, with nothing added, when they leave a part of the tile bare.
+    bool coverFromBelow(const TileId& id, std::vector<TileId>& draw) {
+        const TileEntry* t = tree_.find(id);
+        if (!t || t->children == 0) return false;
+        const size_t mark = draw.size();
+        for (int q = 0; q < 4; ++q) {
+            if (!t->hasChild(q)) continue;
+            const TileId child = id.child(q);
+            if (ready_.count(child)) draw.push_back(child);
+            else if (!coverFromBelow(child, draw)) return draw.resize(mark), false;
+        }
         return true;
     }
 
@@ -210,6 +229,8 @@ private:
 
     LodPlan finish() {
         LodPlan plan;
+        plan.cut = idealCut_;
+        std::sort(plan.cut.begin(), plan.cut.end());
         plan.draw = draw_;
         std::sort(plan.draw.begin(), plan.draw.end());
         for (const TileId& id : wanted_) {
@@ -231,7 +252,7 @@ private:
     const std::set<TileId>& ready_;
     std::set<TileId> cut_, refined_, wanted_;
     std::map<TileId, double> subtrees_;
-    std::vector<TileId> draw_;
+    std::vector<TileId> draw_, idealCut_;
 };
 
 }  // namespace detail

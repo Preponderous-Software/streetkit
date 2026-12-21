@@ -17,6 +17,8 @@ namespace streetkit {
 // What a tile takes besides its ground: the three meshes the tile files hold (every tile of Fort Collins has exactly
 // these). A tile with more is still let in while there is room (see Stream); the ground is planned around this.
 constexpr int kBudgetOtherMeshes = 3;
+// Format v2 tiles have a fourth: the skirt that hangs from the tile's edges (see lod.h, drawCapacity).
+constexpr int kBudgetSkirtMeshes = 1;
 // The nearest tiles get lit windows and lamp pools at night: two meshes each. Room is kept for this many.
 constexpr int kBudgetNightTiles = 8;
 constexpr int kBudgetNightMeshes = 2;
