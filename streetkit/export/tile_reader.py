@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..tiles import HEADER, read_manifest, tile_name
+from ..adapters.streetkit_tiles import HEADER, read_manifest, tile_name
 
 MAGICS = (b"OTWTILE1", b"PDRTILE1")
 KIND_NAMES = {0: "buildings", 1: "roads", 2: "paths"}

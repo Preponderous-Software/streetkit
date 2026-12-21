@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..geo import Area, lonlat_to_utm
+from ..core.area import Area
 from .gtfs import Feed, parse_colour, parse_time
 
 KEEP_MARGIN = 200.0          # metres beyond the area within which a shape still counts as being in it
@@ -78,6 +78,7 @@ def fill_times(stops: list[tuple[str, int | None, int | None]], dist: np.ndarray
 class Builder:
     def __init__(self, feed: Feed, area: Area):
         self.feed = feed
+        self.projection = area.projection
         west, south, east, north = area.bounds()
         self.keep = (west - KEEP_MARGIN, south - KEEP_MARGIN, east + KEEP_MARGIN, north + KEEP_MARGIN)
         self.data = TransitData(origin=(west, south))
@@ -86,7 +87,7 @@ class Builder:
         self.shape_index: dict[object, int | None] = {}
 
     def to_local(self, lonlat: list[tuple[float, float]]) -> np.ndarray:
-        e, n = lonlat_to_utm(*np.array(lonlat).T)
+        e, n = self.projection.to_projected(*np.array(lonlat).T)
         return np.column_stack([np.asarray(e) - self.data.origin[0], np.asarray(n) - self.data.origin[1]])
 
     def touches_area(self, line: np.ndarray) -> bool:
