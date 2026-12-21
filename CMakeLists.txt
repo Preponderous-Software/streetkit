@@ -35,6 +35,11 @@ if(STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   add_executable(test_lod tests/cpp/test_lod.cpp)
   target_link_libraries(test_lod PRIVATE streetkit)
   add_test(NAME lod COMMAND test_lod)
+  add_executable(test_tiles_v2 tests/cpp/test_tiles_v2.cpp)
+  target_link_libraries(test_tiles_v2 PRIVATE streetkit)
+  add_test(NAME tiles_v2 COMMAND test_tiles_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2)
+  add_executable(lod_view tools/lod_view.cpp)
+  target_link_libraries(lod_view PRIVATE streetkit)
 
   # The app layer (include/streetkit/app): what the games built on streetkit share around the library.
   add_executable(test_app tests/cpp/test_app.cpp)
