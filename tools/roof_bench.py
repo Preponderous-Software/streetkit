@@ -5,8 +5,8 @@
         --cache build/lidar-cache [--render build/roofs] [--half 150] [--lon L --lat L]
 
 The point tiles of the patch (default 300 m square around Old Town Square, Fort Collins; --lon/--lat move it) are downloaded once from
-the USGS open bucket. For every building the survey saw, roof heights are compared with the raw points inside the
-footprint: RMSE of the vertical distance, the share of points within 0.3 m, and the number of roof faces.
+the USGS open bucket, through the same adapter `streetkit lidar` uses for an area's roof points. For every building the survey saw,
+roof heights are compared with the points inside the footprint: RMSE of the vertical distance, the share of points within 0.3 m, and the number of roof faces.
 `--render` writes a top-down picture of each building's height errors (needs matplotlib).
 """
 
@@ -22,49 +22,28 @@ import numpy as np
 from streetkit.adapters.ndsm_tiff import read_lidar
 from streetkit.adapters.osm_xml_file import parse as parse_osm
 from streetkit.adapters.urllib_http import UrllibHttp
-from streetkit.adapters.usgs_lidar import UsgsLidar, _web_box
+from streetkit.adapters.usgs_lidar import UsgsLidar
 from streetkit.adapters.utm_projection import UtmProjection
 from streetkit.core import buildings as B
 from streetkit.core.area import Area
-from streetkit.core.lidar import Lidar, edge_distance
+from streetkit.core.lidar import Lidar
 from streetkit.core.mesh import clean_ring, points_in_ring, signed_area
 from streetkit.core.osm_model import Feature
 from streetkit.core.reconstruct import Score, reconstruct_roof
-from streetkit.ports.projection import Projection
+from streetkit.core.roof_planes import plan_height_at
+from streetkit.core.roof_points import RoofPoints
 
-BUCKETS = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/"
 OLD_TOWN_SQUARE = (-105.0761, 40.5877)
-NOISE = (7, 18)
-GROUND = 2
 MIN_ROOF_HEIGHT = 1.8              # metres above the ground below which points are not roof
+REACH = 0.5                        # metres beyond the footprint whose points count: eaves overhang the wall
 
 
-def load_points(cache: Path, projection: Projection, centre_lonlat: tuple, half: float) -> tuple[np.ndarray, np.ndarray]:
-    """(x, y, z, is ground) of the patch's last-return points that are not noise, in the area's projection, and the
-    projected centre. The only network use of the benchmark."""
-    import laspy
-    from pyproj import Transformer
-
-    centre = np.array(projection.to_projected(*centre_lonlat))
-    kept = cache / f"patch-{centre_lonlat[0]:.4f}-{centre_lonlat[1]:.4f}-{int(half)}.npy"
-    if kept.exists():
-        return np.load(kept), centre
+def load_points(cache: Path, area: Area, centre_lonlat: tuple, half: float, rings: list) -> tuple[RoofPoints, np.ndarray]:
+    """The patch's roof points (heights above ground, over the given footprints) and the projected centre of the patch.
+    The only network use of the benchmark."""
+    centre = np.array(area.projection.to_projected(*centre_lonlat))
     usgs = UsgsLidar(UrllibHttp())
-    survey = usgs.find_survey(*centre_lonlat)
-    bucket = f"{BUCKETS}{survey}/"
-    box = _web_box((*(centre - half - 20), *(centre + half + 20)), projection.epsg)
-    files = usgs._download(bucket, usgs._nodes(bucket, [box]), cache / survey)
-    to_utm = Transformer.from_crs(3857, projection.epsg, always_xy=True)
-    out = []
-    for path in files:
-        las = laspy.read(path)
-        x, y = to_utm.transform(np.asarray(las.x), np.asarray(las.y))
-        cls = np.asarray(las.classification)
-        last = np.asarray(las.return_number) == np.asarray(las.number_of_returns)
-        keep = last & ~np.isin(cls, NOISE) & (np.abs(x - centre[0]) < half + 20) & (np.abs(y - centre[1]) < half + 20)
-        out.append(np.column_stack([x[keep], y[keep], np.asarray(las.z)[keep], cls[keep] == GROUND]))
-    points = np.concatenate(out)
-    np.save(kept, points)
+    points, _ = usgs.building_points(rings, area.epsg, usgs.find_survey(*centre_lonlat), cache)
     return points, centre
 
 
@@ -83,20 +62,7 @@ class Current:
         return len(p.rects) * (2 if p.style == "gable" else 4) + 1 + len(p.steps)
 
     def height_at(self, east: np.ndarray, north: np.ndarray) -> np.ndarray:
-        p = self.plan
-        if p.style in ("gable", "hip") and p.rects:
-            rise = B.roof_shape(p.rects, p.angle, np.zeros(2), p.pitch, p.style, east, north)
-            h = p.eave + np.nan_to_num(rise, nan=0.0)
-        elif p.style == "skeleton":
-            h = p.eave + p.pitch * np.minimum(edge_distance(east, north, p.ring), self.skeleton_depth())
-        else:
-            h = np.full(east.shape, p.eave)
-        for corners, top in p.steps:
-            h = np.where(points_in_ring(east, north, clean_ring(corners)), np.maximum(h, top), h)
-        return h
-
-    def skeleton_depth(self) -> float:
-        return next((d for d in (3.0, 2.4, 1.8, 1.2, 0.8) if B.inset_ring(self.plan.ring, d) is not None), 0.0)
+        return plan_height_at(self.plan, east, north)
 
 
 @dataclass
@@ -111,37 +77,25 @@ class Case:
     guarded: bool           # the reconstruction beat the current roof by enough to be used
 
 
-def ground_offset(x, y, z, ndsm: Lidar) -> float:
-    """Metres to subtract from z so heights match the committed grid's: the median of each metre cell's top point
-    minus the grid's height there."""
-    cell = (np.floor(x).astype(np.int64) * 100003 + np.floor(y).astype(np.int64))
-    order = np.lexsort((-z, cell))
-    top = order[np.r_[True, np.diff(cell[order]) != 0]]
-    return float(np.median(z[top] - ndsm.at(x[top], y[top])))
-
-
-def building_cases(points: np.ndarray, centre: np.ndarray, ndsm: Lidar, features, half: float):
-    surface = points[points[:, 3] == 0]
+def building_cases(points: RoofPoints, centre: np.ndarray, ndsm: Lidar, features, half: float):
     for f in features:
         for ring_utm in f.rings:
             if np.abs(ring_utm.mean(axis=0) - centre).max() > half:
                 continue
-            case = bench_one(f, ring_utm, surface, centre, ndsm)
+            case = bench_one(f, ring_utm, points, centre, ndsm)
             if case is not None:
                 yield case
 
 
-def bench_one(f: Feature, ring_utm: np.ndarray, surface: np.ndarray, centre: np.ndarray, ndsm: Lidar):
+def bench_one(f: Feature, ring_utm: np.ndarray, points: RoofPoints, centre: np.ndarray, ndsm: Lidar):
     ring = clean_ring(ring_utm)
     plan = B.plan_building(ring, [], f.tags, f.osm_id, ndsm, lambda e, n: np.zeros_like(e), centre, 0.0)
     if plan.source != "lidar":
         return None
-    near = (np.abs(surface[:, 0] - ring[:, 0].mean()) < 60) & (np.abs(surface[:, 1] - ring[:, 1].mean()) < 60)
-    x, y, z = surface[near, 0], surface[near, 1], surface[near, 2]
+    x, y, h = points.near(ring, REACH)
     inside = points_in_ring(x, y, ring)
     if inside.sum() < 40:
         return None
-    h = z - ground_offset(x[inside], y[inside], z[inside], ndsm)
     e, n = x - centre[0], y - centre[1]
     roof = (h >= MIN_ROOF_HEIGHT) & (ndsm.sample(x, y)[1] < B.LEAFY)   # not under a tree, as in the current build
     on = inside & roof
@@ -243,8 +197,10 @@ def main() -> None:
     ap.add_argument("--only", default="", help="comma-separated OSM ids to render instead")
     args = ap.parse_args()
     area = Area.load(args.area, UtmProjection)
-    points, centre = load_points(args.cache, area.projection, (args.lon, args.lat), args.half)
+    centre = np.array(area.projection.to_projected(args.lon, args.lat))
     features = [f for f in parse_osm([args.osm], area.projection).areas if "building" in f.tags and f.rings]
+    features = [f for f in features if np.abs(f.rings[0].mean(axis=0) - centre).max() <= args.half + 20]
+    points, centre = load_points(args.cache, area, (args.lon, args.lat), args.half, [clean_ring(r) for f in features for r in f.rings])
     cases = list(building_cases(points, centre, read_lidar(args.ndsm), features, args.half))
     report(cases)
     if args.render:

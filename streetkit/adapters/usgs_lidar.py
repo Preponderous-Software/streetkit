@@ -17,6 +17,7 @@ import numpy as np
 
 from ..core.area import Area
 from ..core.lidar import CELL, CHUNK, FILE, city_chunks, chunk_name, fill_gaps, fill_holes, grid_bounds
+from ..core.roof_points import Returns, RoofPoints, collect, footprint_bounds
 from ..ports.http import HttpClient
 from .ndsm_tiff import write
 
@@ -74,6 +75,19 @@ def grid_points(files: list[Path], bounds: tuple[float, float, float, float], ep
     height[~seen & ~np.isfinite(surface)] = 0
     leafy = np.where(seen, split.reshape(ny, nx) / np.maximum(returns.reshape(ny, nx), 1), 0)
     return height, leafy, seen
+
+
+def last_returns(path: Path, to_projected) -> Returns:
+    """The ground and the last returns of one point tile, not noise, in the area's projection."""
+    import laspy
+
+    las = laspy.read(path)
+    cls = np.asarray(las.classification)
+    ground = cls == GROUND
+    last = np.asarray(las.return_number) == np.asarray(las.number_of_returns)
+    keep = (last | ground) & (cls != NOISE_LOW) & (cls != NOISE_HIGH)
+    x, y = to_projected.transform(np.asarray(las.x)[keep], np.asarray(las.y)[keep])
+    return Returns(x, y, np.asarray(las.z, np.float64)[keep], ground[keep])
 
 
 def _web_box(bounds, epsg: int):
@@ -189,6 +203,18 @@ class UsgsLidar:
         path = raw / FILE
         write(path, bounds, height, leafy)
         return path, bucket + "ept.json"
+
+    def building_points(self, footprints: list, epsg: int, survey: str, cache: Path) -> tuple[RoofPoints, str]:
+        """The roof points (core/roof_points.py) over building footprints in the CRS `epsg`, from the named survey.
+        Returns them with the survey's index URL."""
+        from pyproj import Transformer
+
+        bucket = f"{BUCKETS}{survey}/"
+        bounds = footprint_bounds(footprints)
+        files = self._download(bucket, self._nodes(bucket, [_web_box(bounds, epsg)]), cache / survey)
+        to_projected = Transformer.from_crs(3857, epsg, always_xy=True)
+        points = collect((last_returns(path, to_projected) for path in files), footprints, bounds)
+        return points, bucket + "ept.json"
 
     def grid_chunk(self, job) -> tuple:
         """One CHUNK square from every survey over it: the newest survey's cells where it saw anything, the older ones

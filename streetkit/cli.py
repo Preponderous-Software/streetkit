@@ -1,4 +1,8 @@
-"""streetkit fetch | names | sanitize | verify | lidar | roofs | accuracy | build
+"""streetkit fetch | names | sanitize | verify | lidar | roofs | accuracy | build | export | transit
+
+`export` writes the built tiles as glTF or 3D Tiles (docs/EXPORT.md); `transit` clips a GTFS feed to the area and writes
+a transit file beside the tiles (docs/TRANSIT.md). An area whose area.json says `"roofs": "planes"` also gets its
+building points from `lidar`, and `build` fits roofs to them (docs/ROOFS.md).
 
 Run from a project folder holding area.json and data/: the defaults are relative to the working directory.
 
@@ -21,6 +25,7 @@ from . import sources
 from .adapters.naip_imagery import NaipImagery
 from .adapters.ndsm_tiff import read_lidar
 from .adapters.osm_pbf_extract import OsmPbfExtract, read_street_names
+from .adapters.roof_points_file import read as read_roof_points, write as write_roof_points
 from .adapters.osm_xml_file import OsmXmlFiles, boundary_rings, parse, sanitize
 from .adapters.overpass_street_names import OverpassStreetNames
 from .adapters.streetkit_tiles import StreetkitTiles
@@ -33,9 +38,13 @@ from .core.accuracy import measure
 from .core.area import Area
 from .core.context import load_overrides
 from .core.lidar import FILE as LIDAR_FILE
+from .core.roof_points import FILE as ROOF_POINTS_FILE, building_rings
 from .core.roofs import FILE as ROOFS_FILE, load as load_roofs, sample_roofs
 from .core.streets import load_names, load_places, manifest_lines, place_lines
+from .export.__main__ import export
 from .fetch import fetch, fetch_city, fetch_street_names
+from .transit.build import build_transit
+from .transit.writer import write_transit
 
 ROOT = Path.cwd()
 BOX_MARGIN_M = 100.0   # roads and buildings that start just outside a city's tiles
@@ -43,7 +52,7 @@ BOX_MARGIN_M = 100.0   # roads and buildings that start just outside a city's ti
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="streetkit")
-    ap.add_argument("command", choices=["fetch", "names", "sanitize", "verify", "lidar", "roofs", "accuracy", "build"])
+    ap.add_argument("command", choices=["fetch", "names", "sanitize", "verify", "lidar", "roofs", "accuracy", "build", "export", "transit"])
     ap.add_argument("--area", type=Path, default=ROOT / "area.json")
     ap.add_argument("--raw", type=Path, default=None, help="default: data/raw, or build/<area>-raw for a city")
     ap.add_argument("--places", type=Path, default=ROOT / "data" / "landmarks.csv")
@@ -52,14 +61,29 @@ def main(argv=None) -> int:
     ap.add_argument("--sources", type=Path, default=ROOT / "city" / "SOURCES.json", help="a city's pinned downloads")
     ap.add_argument("--sample", type=int, default=1, help="write every Nth tile, to measure a large area")
     ap.add_argument("--resume", action="store_true", help="keep tiles already written, after an interrupted build")
+    ap.add_argument("--format", choices=["gltf", "3dtiles"], help="export: the file format")
+    ap.add_argument("--viewer", action="store_true", help="export: also write index.html, a CesiumJS viewer (3dtiles only)")
+    ap.add_argument("--geoid-offset-m", type=float, help="export: metres from the tiles' NAVD88 heights to ellipsoid heights "
+                    "(default: GEOID18 at the centre; 0 when the heights are already ellipsoidal)")
+    ap.add_argument("--export-dir", type=Path, default=None, help="export: default build/export-<format>")
+    ap.add_argument("--feed", type=Path, help="transit: a GTFS feed (.zip)")
+    ap.add_argument("--transit-out", type=Path, default=None, help="transit: default <out>/area.transit")
     ap.add_argument("--workers", type=int, default=4, help="processes for a city's lidar, each about 2 GB of memory")
     args = ap.parse_args(argv)
+    if args.command == "export" and not args.format:
+        ap.error("export needs --format gltf or --format 3dtiles")
+    if args.command == "export" and args.viewer and args.format != "3dtiles":
+        ap.error("--viewer needs --format 3dtiles")
+    if args.command == "transit" and not args.feed:
+        ap.error("transit needs --feed <gtfs.zip>")
     area = Area.load(args.area, UtmProjection)
     city = area.boundary_relation != 0
+    if city and area.roofs == "planes":
+        ap.error('"roofs": "planes" is for single areas, not cities')
     args.raw = args.raw or (ROOT / "build" / f"{area.name}-raw" if city else ROOT / "data" / "raw")
     args.out = args.out or (ROOT / "build" / (area.name if city else "tiles"))
     commands = {"fetch": _fetch, "names": _names, "sanitize": _sanitize, "lidar": _lidar, "roofs": _roofs,
-                "accuracy": _accuracy, "verify": _verify, "build": _build}
+                "accuracy": _accuracy, "verify": _verify, "build": _build, "export": _export, "transit": _transit}
     return commands[args.command](args, area, city)
 
 
@@ -95,10 +119,22 @@ def _lidar(args, area, city) -> int:
         sources.write(args.sources, pinned)
         print(f"wrote {len(files)} lidar squares to {args.raw}")
         return 0
-    path, source = lidar.fetch(area, args.raw, args.fetched / "lidar", json.loads(args.area.read_text()).get("lidar_survey"))
+    survey = json.loads(args.area.read_text()).get("lidar_survey")
+    path, source = lidar.fetch(area, args.raw, args.fetched / "lidar", survey)
     sources.record(args.raw, path, source)
     print(f"wrote {path}")
+    if area.roofs == "planes":
+        _roof_points(args, area, lidar, survey or lidar.find_survey(area.centre_lon, area.centre_lat))
     return 0
+
+
+def _roof_points(args, area, lidar, survey) -> None:
+    rings = building_rings(parse([args.raw / "osm-sample.osm"], area.projection))
+    points, source = lidar.building_points(rings, area.epsg, survey, args.fetched / "lidar")
+    path = args.raw / ROOF_POINTS_FILE
+    write_roof_points(path, points)
+    sources.record(args.raw, path, source)
+    print(f"wrote {path}: {len(points)} points over {len(rings)} footprints")
 
 
 def _roofs(args, area, city) -> int:
@@ -142,11 +178,27 @@ def _build(args, area, city) -> int:
     grids = sorted(args.raw.glob("lidar-*-*.tif")) if city else [args.raw / LIDAR_FILE]
     grids = [g for g in grids if g.exists()]
     lidar = read_lidar(*grids) if grids else None
+    roof_points = read_roof_points(args.raw / ROOF_POINTS_FILE) if area.roofs == "planes" else None
     summary = build_all(area, osm, dem, StreetkitTiles(args.out), streets, lidar=lidar,
                         roof_colours=load_roofs(args.raw / ROOFS_FILE),
-                        overrides=load_overrides(args.places.parent / "building-overrides.csv"),
+                        overrides=load_overrides(args.places.parent / "building-overrides.csv"), roof_points=roof_points,
                         sample=args.sample, resume=args.resume, quiet=not city)
     print(f"wrote {args.out}: {summary}")
+    return 0
+
+
+def _export(args, area, city) -> int:
+    out = args.export_dir or ROOT / "build" / f"export-{args.format}"
+    export(args.out, out, args.format, args.viewer, args.geoid_offset_m)
+    print(f"wrote {out}")
+    return 0
+
+
+def _transit(args, area, city) -> int:
+    path = args.transit_out or args.out / "area.transit"
+    data = build_transit(args.feed, area)
+    write_transit(data, path)
+    print(f"{len(data.routes)} routes, {len(data.shapes)} shapes, {len(data.trips)} trips -> {path}")
     return 0
 
 

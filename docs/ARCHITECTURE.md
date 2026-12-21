@@ -32,7 +32,7 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
 | --- | --- | --- |
 | `MapSource` | `load(box)`: OSM features for a lon/lat box | `OsmXmlFiles`, `OsmPbfExtract` (`osm_api` plans the OSM API calls) |
 | `ElevationSource` | `height(east, north)` and `spacing` | `usgs_3dep_dem.Dem` (GeoTIFFs) |
-| `PointCloudSource` | `fetch` / `fetch_city`: grid a survey's points | `UsgsLidar`; the grid file is `ndsm_tiff` |
+| `PointCloudSource` | `find_survey`, `fetch` / `fetch_city`: grid a survey's points; `building_points`: the points over footprints | `UsgsLidar`; the grid file is `ndsm_tiff`, the points file is `roof_points_file` |
 | `ImagerySource` | `image(area, cache)`: RGB pixels for roof colours | `NaipImagery` |
 | `Projection` | `to_projected`, `to_lonlat`, `epsg` | `UtmProjection` (pyproj) |
 | `HttpClient` | `get`, `download` with retries and a User-Agent | `UrllibHttp` |

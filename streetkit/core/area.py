@@ -20,6 +20,9 @@ def utm_epsg(lon: float, lat: float) -> int:
     return (32600 if lat >= 0 else 32700) + zone
 
 
+ROOF_SOURCES = ("grid", "planes")
+
+
 @dataclass(frozen=True)
 class Area:
     name: str
@@ -34,6 +37,7 @@ class Area:
     osm_extract: str = ""                 # a dated .osm.pbf URL for areas too large for the OSM API
     keys: tuple | None = None             # the tiles, once a boundary has picked them
     epsg: int = 0                         # the projected CRS of the grid; 0 takes the UTM zone of the centre
+    roofs: str = "grid"                   # "grid" fits roofs to the height grid; "planes" also to the lidar points
     projection: Projection | None = field(default=None, compare=False, repr=False)   # set by the composition root
 
     def __post_init__(self):
@@ -46,7 +50,10 @@ class Area:
         d = json.loads(Path(path).read_text())
         area = cls(d["name"], d["centre_lat"], d["centre_lon"], float(d["tile_size_m"]), int(d.get("tiles_across", 0)),
                    float(d["cell_m"]), float(d.get("overview_cell_m", 0)), int(d.get("boundary_relation", 0)),
-                   float(d.get("margin_m", 0)), d.get("osm_extract", ""), epsg=int(d.get("epsg", 0)))
+                   float(d.get("margin_m", 0)), d.get("osm_extract", ""), epsg=int(d.get("epsg", 0)),
+                   roofs=d.get("roofs", "grid"))
+        if area.roofs not in ROOF_SOURCES:
+            raise ValueError(f'"roofs" is one of {ROOF_SOURCES}, not {area.roofs!r}')
         return area.projected_by(projection_for(area.epsg)) if projection_for else area
 
     def projected_by(self, projection: Projection) -> "Area":
