@@ -57,10 +57,10 @@ class Faces:
         for corner in ([tri[0], mid[0], mid[2]], [mid[0], tri[1], mid[1]], [mid[2], mid[1], tri[2]], [mid[0], mid[1], mid[2]]):
             self._triangle(np.array(corner), lift, rgb, kind)
 
-    def wall(self, a, b, bottom: float, top: float, rgb, facing2d, kind: str = "roads", relative_to_base: bool = True) -> None:
+    def wall(self, a, b, bottom: float, top: float, rgb, facing2d, kind: str = "roads") -> None:
         """An upright face along a to b, from `bottom` to `top` metres above the surface in use, looking along facing2d."""
         ends = np.array([a, b], dtype=np.float64)
-        base = self.heights(ends) if relative_to_base else np.zeros(2)
+        base = self.heights(ends)
         pts = np.array([[*ends[0], base[0] + bottom], [*ends[1], base[1] + bottom],
                         [*ends[1], base[1] + top], [*ends[0], base[0] + top]])
         self.items.append(Face(kind, pts, (float(facing2d[0]), float(facing2d[1]), 0.0), rgb))

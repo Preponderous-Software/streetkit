@@ -7,11 +7,12 @@ import numpy as np
 
 from .centreline import Centreline
 from .classes import CONCRETE, KERB_FACE
-from .faces import Faces
+from .faces import DOWN, Faces
 from .pavement import PAVEMENT_WIDTH
 from .section import Section
 
 DECK_DEPTH = 0.6
+CLEARANCE = 0.3                # least height of the deck above the ground along its span
 RAIL_HEIGHT = 1.1
 LAYER_CLEARANCE = 4.5          # extra height for each layer above the first
 RAMP = 20.0
@@ -26,13 +27,13 @@ def _smoothstep(x: np.ndarray) -> np.ndarray:
 
 
 def deck_heights(line: Centreline, ground, layer: int) -> np.ndarray:
-    """Deck height at each station: level with the ground at both ends, raised by layer, never under the ground."""
+    """Deck height at each station: level with the ground at both ends, raised by layer, and clear of the ground between."""
     ground_at = ground(line.points[:, 0], line.points[:, 1])
     t = line.arc / max(line.length, 1e-9)
     profile = ground_at[0] + (ground_at[-1] - ground_at[0]) * t
     ramp = min(RAMP, line.length / 3)
     hump = _smoothstep(line.arc / ramp) * _smoothstep((line.length - line.arc) / ramp)
-    return np.maximum(profile + max(0, layer - 1) * LAYER_CLEARANCE * hump, ground_at + 0.3)
+    return np.maximum(profile + max(0, layer - 1) * LAYER_CLEARANCE * hump, ground_at + CLEARANCE * hump)
 
 
 def deck_surface(line: Centreline, heights: np.ndarray):
@@ -81,7 +82,7 @@ def _side(faces: Faces, line: Centreline, offset: float) -> None:
 
 def _underside(faces: Faces, line: Centreline, reach: float) -> None:
     for quad in line.strips(-reach, reach, across=reach):
-        faces.flat(quad, -DECK_DEPTH, CONCRETE, facing=(0.0, 0.0, -1.0))
+        faces.flat(quad, -DECK_DEPTH, CONCRETE, facing=DOWN)
 
 
 def _piers(faces: Faces, line: Centreline, sec: Section, heights: np.ndarray) -> None:

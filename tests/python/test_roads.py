@@ -161,7 +161,9 @@ def test_tunnels_are_not_drawn_and_bridges_are_lifted_over_the_ground():
     assert all(f.points[:, 1].max() < 20 for f in faces)
     deck = [f for f in faces if f.rgb == ASPHALT]
     for f in deck:
-        assert (f.points[:, 2] >= valley(f.points[:, 0], f.points[:, 1]) + 0.3).all()
+        assert (f.points[:, 2] >= valley(f.points[:, 0], f.points[:, 1]) + ASPHALT_LIFT - 1e-9).all()
+    middle = [f for f in deck if 40 < f.points[:, 0].mean() < 60]
+    assert all((f.points[:, 2] > valley(f.points[:, 0], f.points[:, 1]) + 0.3).all() for f in middle)
     assert min(f.points[:, 2].min() for f in deck) == pytest.approx(ASPHALT_LIFT, abs=0.01)
     assert any(f.facing[2] < 0 for f in faces)                  # the underside
     piers = [f for f in faces if f.facing[2] == 0 and np.ptp(f.points[:, 2]) > 4]

@@ -12,6 +12,7 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
    |                  core/  (pure)                 |
    |  area (grid, CRS)  osm_model  mesh  buildings  |
    |  context  trees  streets  lidar (grid)  roofs  |
+   |  roads (lanes, paint, junctions, bridges)      |
    |  tiles (planning, overview)  lod  tile_tree    |
    |  accuracy                                      |
    +-----------------------+------------------------+
