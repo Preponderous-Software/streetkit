@@ -27,7 +27,7 @@ def v1(tmp_path_factory):
 
 
 def files_of(folder: Path) -> dict:
-    return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
 
 
 def test_top_level_is_where_the_tiles_first_share_one():
