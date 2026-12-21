@@ -64,7 +64,7 @@ its line here gets a link to the pull request.
 - Roofs fitted to the lidar points themselves, not the 1 m grid. Planes are found with RANSAC and joined into
   roof graphs, which covers mansards, dormers, domes and roofs with several parts. This is classical geometry,
   not a trained model. **Landed:** the reconstruction ([#13](https://github.com/Preponderous-Software/streetkit/pull/13)),
-  and in the build behind `"roofs": "planes"` ([#15](https://github.com/Preponderous-Software/streetkit/pull/15)).
+  and in the build behind `"roofs": "planes"` ([#15](https://github.com/Preponderous-Software/streetkit/pull/17)).
 - Roads with real lanes, sidewalks, crosswalks, markings and kerbs from OSM tags. Bridges and tunnels come from
   `layer` and `bridge`/`tunnel`.
 - Facades from a small rule grammar keyed by building type, age (`start_date`) and material.
@@ -74,7 +74,7 @@ its line here gets a link to the pull request.
 
 - glTF 2.0 and OGC 3D Tiles 1.1, so a streetkit world opens in CesiumJS, Unreal, Unity, Godot or Blender.
   **Landed:** [#10](https://github.com/Preponderous-Software/streetkit/pull/10), and `streetkit export`
-  ([#15](https://github.com/Preponderous-Software/streetkit/pull/15)).
+  ([#15](https://github.com/Preponderous-Software/streetkit/pull/17)).
 - Voxels for block games.
 
 ## P6: A living world
@@ -83,7 +83,7 @@ its line here gets a link to the pull request.
   buildings can be found by comparing surveys.
 - **Transit.** Real buses and trains from GTFS timetables, moving on the OSM network. **Landed (buses):**
   [#9](https://github.com/Preponderous-Software/streetkit/pull/9), and `streetkit transit`
-  ([#15](https://github.com/Preponderous-Software/streetkit/pull/15)).
+  ([#15](https://github.com/Preponderous-Software/streetkit/pull/17)).
 - **Sun, sky and lights.** These follow the real date and time at the area's position.
 - **Privacy policies.** An area can declare places to omit, simplify or leave unmarked. The rule is then enforced
   by the build instead of by care.
