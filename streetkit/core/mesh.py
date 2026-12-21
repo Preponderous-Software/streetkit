@@ -67,9 +67,9 @@ class Mesh:
         self.face([a, b, c, d], [(0, 1, 2), (0, 2, 3)], rgb)
 
 
-def ribbon_quads(line: np.ndarray, width: float, step: float = 2.0):
-    """Yields quads (left0, right0, right1, left1) of (x, north) along a polyline, about `step` long, split across
-    so that no piece is wider than `step` and the terrain cannot bulge through."""
+def ribbon_stations(line: np.ndarray, step: float = 2.0):
+    """Points about `step` apart along a polyline of (x, north), and at each a unit vector to its left, lengthened at
+    corners so that offsets stay parallel to the line. None when the line collapses to a point."""
     pts = [line[0]]
     for a, b in zip(line, line[1:]):
         length = float(np.linalg.norm(b - a))
@@ -78,7 +78,7 @@ def ribbon_quads(line: np.ndarray, width: float, step: float = 2.0):
     pts = np.array(pts)
     pts = pts[np.r_[True, np.linalg.norm(np.diff(pts, axis=0), axis=1) > 1e-3]]
     if len(pts) < 2:
-        return
+        return None
     seg = np.diff(pts, axis=0)
     seg /= np.linalg.norm(seg, axis=1, keepdims=True)
     perp = np.stack([-seg[:, 1], seg[:, 0]], axis=1)
@@ -89,6 +89,16 @@ def ribbon_quads(line: np.ndarray, width: float, step: float = 2.0):
         m = perp[i] if length < 1e-6 else m / length
         side.append(m / max(float(m @ perp[i]), 0.5))
     side.append(perp[-1])
+    return pts, np.array(side)
+
+
+def ribbon_quads(line: np.ndarray, width: float, step: float = 2.0):
+    """Yields quads (left0, right0, right1, left1) of (x, north) along a polyline, about `step` long, split across
+    so that no piece is wider than `step` and the terrain cannot bulge through."""
+    stations = ribbon_stations(line, step)
+    if stations is None:
+        return
+    pts, side = stations
     lanes = max(1, math.ceil(width / step))
     for i in range(len(pts) - 1):
         for k in range(lanes):
