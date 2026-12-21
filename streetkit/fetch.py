@@ -11,14 +11,15 @@ from . import sources
 from .adapters.osm_api import block_urls, relation_url
 from .adapters.osm_xml_file import boundary_rings
 from .adapters.overpass_street_names import OverpassStreetNames
-from .adapters.usgs_3dep_dem import area_url, chunk_urls
+from .adapters.usgs_3dep_dem import chunk_urls
 from .core.area import Area
+from .ports.elevation_fetcher import ElevationFetcher
 from .ports.http import HttpClient
 
 POLITE_DELAY_S = 1.1   # between calls to a public service
 
 
-def fetch(area: Area, raw: Path, http: HttpClient) -> None:
+def fetch(area: Area, raw: Path, http: HttpClient, elevation: ElevationFetcher) -> None:
     """The area's OSM blocks and its DEM, with their URLs and hashes in raw/SOURCES.json."""
     raw.mkdir(parents=True, exist_ok=True)
     pinned = {}
@@ -30,8 +31,10 @@ def fetch(area: Area, raw: Path, http: HttpClient) -> None:
             time.sleep(POLITE_DELAY_S)
         pinned[name] = sources.entry(path, url)
 
-    for name, url in block_urls(area) + [area_url(area)]:
+    for name, url in block_urls(area):
         save(name, url)
+    dem, url = elevation.fetch(area, raw, raw / "elevation")
+    pinned[dem.name] = sources.entry(dem, url)
     sources.write(raw / "SOURCES.json", pinned)
 
 

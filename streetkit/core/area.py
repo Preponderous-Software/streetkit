@@ -38,6 +38,9 @@ class Area:
     keys: tuple | None = None             # the tiles, once a boundary has picked them
     epsg: int = 0                         # the projected CRS of the grid; 0 takes the UTM zone of the centre
     roofs: str = "grid"                   # "grid" fits roofs to the height grid; "planes" also to the lidar points
+    osm_block_m: float = 1000.0           # OSM is fetched in blocks this wide; a dense old town needs smaller ones
+    elevation: str = "3dep"               # which ground-height source: "3dep", "copernicus" or "ahn"
+    lidar: str = "usgs"                   # which point-cloud source: "usgs" or "ahn"
     projection: Projection | None = field(default=None, compare=False, repr=False)   # set by the composition root
 
     def __post_init__(self):
@@ -51,7 +54,8 @@ class Area:
         area = cls(d["name"], d["centre_lat"], d["centre_lon"], float(d["tile_size_m"]), int(d.get("tiles_across", 0)),
                    float(d["cell_m"]), float(d.get("overview_cell_m", 0)), int(d.get("boundary_relation", 0)),
                    float(d.get("margin_m", 0)), d.get("osm_extract", ""), epsg=int(d.get("epsg", 0)),
-                   roofs=d.get("roofs", "grid"))
+                   roofs=d.get("roofs", "grid"), osm_block_m=float(d.get("osm_block_m", 1000.0)),
+                   elevation=d.get("elevation", "3dep"), lidar=d.get("lidar", "usgs"))
         if area.roofs not in ROOF_SOURCES:
             raise ValueError(f'"roofs" is one of {ROOF_SOURCES}, not {area.roofs!r}')
         return area.projected_by(projection_for(area.epsg)) if projection_for else area

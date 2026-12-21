@@ -10,8 +10,9 @@ An area with a "boundary_relation" is a city: its tiles are the ones within "mar
 OpenStreetMap comes from the regional extract named in "osm_extract" (needs the `city` extra), and its raw data is too
 large to commit, so `fetch` writes it to build/<name>-raw and pins URLs and hashes in city/SOURCES.json.
 
-This is the composition root: it builds the adapters (OSM files, USGS elevation and lidar, NAIP imagery, the UTM
-projection, the streetkit tile format) and hands them to the pure core and the use cases. Another data source or
+This is the composition root: it builds the adapters (OSM files, elevation from USGS, Copernicus or the Dutch AHN,
+lidar from USGS or AHN as area.json's "elevation" and "lidar" choose, NAIP imagery, the projection, the streetkit tile
+format) and hands them to the pure core and the use cases. Another data source or
 output format is a new adapter chosen here."""
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ import sys
 from pathlib import Path
 
 from . import sources
+from .adapters.ahn_elevation import AhnDem
+from .adapters.ahn_lidar import AhnLidar
+from .adapters.copernicus_dem import CopernicusDem
 from .adapters.naip_imagery import NaipImagery
 from .adapters.ndsm_tiff import read_lidar
 from .adapters.osm_pbf_extract import OsmPbfExtract, read_street_names
@@ -30,7 +34,7 @@ from .adapters.osm_xml_file import OsmXmlFiles, boundary_rings, parse, sanitize
 from .adapters.overpass_street_names import OverpassStreetNames
 from .adapters.streetkit_tiles import StreetkitTiles
 from .adapters.urllib_http import UrllibHttp
-from .adapters.usgs_3dep_dem import Dem
+from .adapters.usgs_3dep_dem import Dem, Usgs3depFetcher
 from .adapters.usgs_lidar import UsgsLidar
 from .adapters.utm_projection import UtmProjection
 from .build import build_all
@@ -46,6 +50,8 @@ from .fetch import fetch, fetch_city, fetch_street_names
 from .transit.build import build_transit
 from .transit.writer import write_transit
 
+ELEVATION = {"3dep": Usgs3depFetcher, "copernicus": CopernicusDem, "ahn": AhnDem}   # area.json "elevation"
+LIDAR = {"usgs": UsgsLidar, "ahn": AhnLidar}                                         # area.json "lidar"
 ROOT = Path.cwd()
 BOX_MARGIN_M = 100.0   # roads and buildings that start just outside a city's tiles
 
@@ -87,8 +93,23 @@ def main(argv=None) -> int:
     return commands[args.command](args, area, city)
 
 
+def _choose(registry: dict, name: str, what: str):
+    if name not in registry:
+        raise SystemExit(f'area.json: unknown {what} "{name}"; choose one of {sorted(registry)}')
+    return registry[name](UrllibHttp())
+
+
+def _only_us_cities(area) -> None:
+    if (area.elevation, area.lidar) != ("3dep", "usgs"):
+        raise SystemExit("a city is built from USGS 3DEP elevation and lidar only; use a square area elsewhere")
+
+
 def _fetch(args, area, city) -> int:
-    fetch_city(area, args.raw, args.sources, UrllibHttp()) if city else fetch(area, args.fetched, UrllibHttp())
+    if city:
+        _only_us_cities(area)
+        fetch_city(area, args.raw, args.sources, UrllibHttp())
+    else:
+        fetch(area, args.fetched, UrllibHttp(), _choose(ELEVATION, area.elevation, "elevation"))
     return 0
 
 
@@ -108,8 +129,9 @@ def _sanitize(args, area, city) -> int:
 
 
 def _lidar(args, area, city) -> int:
-    lidar = UsgsLidar(UrllibHttp())
+    lidar = _choose(LIDAR, area.lidar, "lidar")
     if city:
+        _only_us_cities(area)
         # Too large to commit, like the rest of a city's raw data: pinned by hash in the city's sources.
         city_area = area.within(boundary_rings(args.raw / "boundary.osm", area.projection))
         files = lidar.fetch_city(city_area, args.raw, args.fetched / "lidar", workers=args.workers)
@@ -167,7 +189,7 @@ def _build(args, area, city) -> int:
         dem = Dem(*sorted(args.raw.glob("dem-*.tif")))
     else:
         map_source = OsmXmlFiles(sorted(args.raw.glob("osm-*.osm")), area.projection)
-        dem = Dem(args.raw / "dem-3dep.tif")
+        dem = Dem(args.raw / ELEVATION[area.elevation].file)
     west, south, east, north = area.bounds()
     lon0, lat0 = area.projection.to_lonlat(west - BOX_MARGIN_M, south - BOX_MARGIN_M)
     lon1, lat1 = area.projection.to_lonlat(east + BOX_MARGIN_M, north + BOX_MARGIN_M)

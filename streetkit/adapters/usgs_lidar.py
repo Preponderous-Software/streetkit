@@ -16,14 +16,16 @@ from pathlib import Path
 import numpy as np
 
 from ..core.area import Area
-from ..core.lidar import CELL, CHUNK, FILE, city_chunks, chunk_name, fill_gaps, fill_holes, grid_bounds
+from ..core.lidar import CHUNK, FILE, city_chunks, chunk_name, grid_bounds
 from ..core.roof_points import Returns, RoofPoints, collect, footprint_bounds
 from ..ports.http import HttpClient
+from .lidar_gridding import GROUND, grid_files
 from .ndsm_tiff import write
 
 BUCKETS = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/"
 SURVEYS = "https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/boundaries/resources.geojson"
-GROUND, NOISE_LOW, NOISE_HIGH = 2, 7, 18
+NOISE = (7, 18)       # low and high noise
+EPT_EPSG = 3857       # the points of an Entwine Point Tile index are in Web Mercator
 LIDAR_TIMEOUT = 180
 
 
@@ -41,42 +43,6 @@ def _year(name: str) -> int:
     return years[0] if years else 0
 
 
-def grid_points(files: list[Path], bounds: tuple[float, float, float, float], epsg: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Returns (height above ground in metres, share of returns from split pulses, cells with any return) on a
-    one-metre grid over bounds."""
-    import laspy
-    from pyproj import Transformer
-
-    w, s, e, n = bounds
-    nx, ny = int(round((e - w) / CELL)), int(round((n - s) / CELL))
-    to_utm = Transformer.from_crs(3857, epsg, always_xy=True)
-    top = np.full(nx * ny, -np.inf, np.float32)
-    ground_sum, ground_count = np.zeros(nx * ny), np.zeros(nx * ny, np.int32)
-    returns, split = np.zeros(nx * ny, np.int32), np.zeros(nx * ny, np.int32)
-    for path in files:
-        las = laspy.read(path)
-        cls = np.asarray(las.classification)
-        x, y = to_utm.transform(np.asarray(las.x), np.asarray(las.y))
-        keep = (x >= w) & (x < e) & (y >= s) & (y < n) & (cls != NOISE_LOW) & (cls != NOISE_HIGH)
-        if not keep.any():
-            continue
-        i = ((n - y[keep]) / CELL).astype(np.int64) * nx + ((x[keep] - w) / CELL).astype(np.int64)
-        z, c = np.asarray(las.z, np.float64)[keep], cls[keep]
-        np.maximum.at(top, i, z.astype(np.float32))
-        np.add.at(returns, i, 1)
-        np.add.at(split, i, (np.asarray(las.number_of_returns)[keep] > 1).astype(np.int32))
-        g = c == GROUND
-        np.add.at(ground_sum, i[g], z[g])
-        np.add.at(ground_count, i[g], 1)
-    ground = fill_gaps((ground_sum / np.maximum(ground_count, 1)).reshape(ny, nx), (ground_count > 0).reshape(ny, nx))
-    seen = (returns > 0).reshape(ny, nx)
-    surface = fill_holes(top.reshape(ny, nx), seen, rounds=3)   # a missed metre here and there, not a gap
-    height = np.clip(surface - ground, 0, None)
-    height[~seen & ~np.isfinite(surface)] = 0
-    leafy = np.where(seen, split.reshape(ny, nx) / np.maximum(returns.reshape(ny, nx), 1), 0)
-    return height, leafy, seen
-
-
 def last_returns(path: Path, to_projected) -> Returns:
     """The ground and the last returns of one point tile, not noise, in the area's projection."""
     import laspy
@@ -85,7 +51,7 @@ def last_returns(path: Path, to_projected) -> Returns:
     cls = np.asarray(las.classification)
     ground = cls == GROUND
     last = np.asarray(las.return_number) == np.asarray(las.number_of_returns)
-    keep = (last | ground) & (cls != NOISE_LOW) & (cls != NOISE_HIGH)
+    keep = (last | ground) & ~np.isin(cls, NOISE)
     x, y = to_projected.transform(np.asarray(las.x)[keep], np.asarray(las.y)[keep])
     return Returns(x, y, np.asarray(las.z, np.float64)[keep], ground[keep])
 
@@ -199,7 +165,7 @@ class UsgsLidar:
         bucket = f"{BUCKETS}{survey}/"
         bounds = grid_bounds(area)
         keys = self._nodes(bucket, [_web_box(bounds, area.epsg)])
-        height, leafy, _ = grid_points(self._download(bucket, keys, cache / survey), bounds, area.epsg)
+        height, leafy, _ = grid_files(self._download(bucket, keys, cache / survey), bounds, area.epsg, EPT_EPSG, NOISE)
         path = raw / FILE
         write(path, bounds, height, leafy)
         return path, bucket + "ept.json"
@@ -227,7 +193,7 @@ class UsgsLidar:
             keys = self._nodes(bucket, [_web_box(b, epsg) for b in boxes])
             if not keys:
                 continue
-            h, lf, seen = grid_points(self._download(bucket, keys, cache / survey, workers=4), bounds, epsg)
+            h, lf, seen = grid_files(self._download(bucket, keys, cache / survey, workers=4), bounds, epsg, EPT_EPSG, NOISE)
             if height is None:
                 height, leafy, have = h, lf, seen
                 continue

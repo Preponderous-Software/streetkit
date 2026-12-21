@@ -86,3 +86,20 @@ class Dem:
         top = self.z[r, c] * (1 - fc) + self.z[r, c + 1] * fc
         bottom = self.z[r + 1, c] * (1 - fc) + self.z[r + 1, c + 1] * fc
         return top * (1 - fr) + bottom * fr
+
+
+class Usgs3depFetcher:
+    """An ElevationFetcher over the National Map's image service."""
+
+    file = "dem-3dep.tif"
+
+    def __init__(self, http):
+        self._http = http
+
+    def fetch(self, area, raw: Path, cache: Path) -> tuple[Path, str]:
+        name, url = area_url(area)
+        raw.mkdir(parents=True, exist_ok=True)
+        path = raw / name
+        if not path.exists():
+            path.write_bytes(self._http.get(url))
+        return path, url
