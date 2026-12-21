@@ -68,6 +68,7 @@ struct RootManifest {
     double datum = 0;
     int subtreeLevels = 0;
     std::string compression = "none";   // how the tile files are compressed: "none", or "zstd" for whole-file zstd
+    std::string world;        // hash of the world file (streets, places, start), or empty when the set has none
     TileId root;              // the top tile
     std::string rootHash;
     SubtreeRef top;           // the subtree rooted at `root`
@@ -152,8 +153,8 @@ inline bool fail(std::string* error, const std::string& why) {
     return false;
 }
 
-// kCompression is the one optional line, and comes last so that the required ones are the first kRequiredRootFields.
-enum RootField { kName, kEpsg, kTileSize, kLevels, kDatum, kSubtreeLevels, kRoot, kSubtree, kCompression, kRootFieldCount };
+// The optional lines (compression, world) come last so that the required ones are the first kRequiredRootFields.
+enum RootField { kName, kEpsg, kTileSize, kLevels, kDatum, kSubtreeLevels, kRoot, kSubtree, kCompression, kWorld, kRootFieldCount };
 constexpr int kRequiredRootFields = kCompression;
 
 inline bool readRootLine(const std::string& key, const std::string& line, const std::vector<std::string>& f, RootManifest& m) {
@@ -163,6 +164,7 @@ inline bool readRootLine(const std::string& key, const std::string& line, const 
     if (key == "datum") return f.size() == 2 && toFinite(f[1], m.datum);
     if (key == "subtree_levels") return f.size() == 2 && toInt(f[1], m.subtreeLevels) && m.subtreeLevels > 0;
     if (key == "compression") return f.size() == 2 && (f[1] == "none" || f[1] == "zstd") && ((m.compression = f[1]), true);
+    if (key == "world") return f.size() == 2 && isHash(f[1]) && ((m.world = f[1]), true);
     if (key == "root") return f.size() == 5 && toTileId(f, 1, m.root) && isHash(f[4]) && ((m.rootHash = f[4]), true);
     if (key == "subtree") return f.size() == 5 && toTileId(f, 1, m.top.root) && isHash(f[4]) && ((m.top.hash = f[4]), true);
     if (key == "name") {
@@ -175,7 +177,7 @@ inline bool readRootLine(const std::string& key, const std::string& line, const 
 }
 
 inline int rootFieldIndex(const std::string& key) {
-    static const char* names[] = {"name", "epsg", "tile_size", "levels", "datum", "subtree_levels", "root", "subtree", "compression"};
+    static const char* names[] = {"name", "epsg", "tile_size", "levels", "datum", "subtree_levels", "root", "subtree", "compression", "world"};
     for (int i = 0; i < kRootFieldCount; ++i)
         if (key == names[i]) return i;
     return -1;
@@ -214,8 +216,9 @@ inline std::string writeRootManifest(const RootManifest& m) {
     std::ostringstream out;
     out << kRootHeader << "\nname " << m.name << "\nepsg " << m.epsg << "\ntile_size " << formatNumber(m.tileSize) << "\nlevels " << m.levels
         << "\ndatum " << formatNumber(m.datum) << "\nsubtree_levels " << m.subtreeLevels << "\ncompression " << m.compression << "\nroot " << m.root.level << ' ' << m.root.ix << ' '
-        << m.root.iy << ' ' << m.rootHash << "\nsubtree " << m.top.root.level << ' ' << m.top.root.ix << ' ' << m.top.root.iy << ' ' << m.top.hash
-        << '\n';
+        << m.root.iy << ' ' << m.rootHash << "\nsubtree " << m.top.root.level << ' ' << m.top.root.ix << ' ' << m.top.root.iy << ' ' << m.top.hash;
+    if (!m.world.empty()) out << "\nworld " << m.world;
+    out << '\n';
     return out.str();
 }
 

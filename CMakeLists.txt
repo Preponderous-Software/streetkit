@@ -13,11 +13,32 @@ project(streetkit VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_library(streetkit STATIC src/tile.cpp)
+add_library(streetkit STATIC src/tile.cpp src/zstd_frame.cpp)
 add_library(streetkit::streetkit ALIAS streetkit)
 target_include_directories(streetkit PUBLIC include include/streetkit)
 if(NOT MSVC)
   target_compile_options(streetkit PRIVATE -Wall -Wextra)
+endif()
+
+# zstd: format v2 tiles can be stored as whole-file zstd frames. It is plain C and builds under Emscripten too, so the
+# browser reads the same files. A game that only has uncompressed sets can turn it off.
+option(STREETKIT_WITH_ZSTD "Read zstd-compressed tile files (fetches zstd)" ON)
+if(STREETKIT_WITH_ZSTD)
+  include(FetchContent)
+  set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+  set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+  set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+  set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+  set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)   # only the current frame format is ever written
+  set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)   # one thread in the browser, and a tile is small
+  FetchContent_Declare(zstd
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG 794ea1b0afca0f020f4e57b6732332231fb23c70   # v1.5.6
+    SOURCE_SUBDIR build/cmake)
+  FetchContent_MakeAvailable(zstd)
+  target_link_libraries(streetkit PRIVATE libzstd_static)
+  target_compile_definitions(streetkit PRIVATE STREETKIT_WITH_ZSTD)
 endif()
 
 option(STREETKIT_BUILD_TESTS "Build streetkit's unit tests" ${PROJECT_IS_TOP_LEVEL})
@@ -37,7 +58,7 @@ if(STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   add_test(NAME lod COMMAND test_lod)
   add_executable(test_tiles_v2 tests/cpp/test_tiles_v2.cpp)
   target_link_libraries(test_tiles_v2 PRIVATE streetkit)
-  add_test(NAME tiles_v2 COMMAND test_tiles_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2)
+  add_test(NAME tiles_v2 COMMAND test_tiles_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2z)
   add_executable(lod_view tools/lod_view.cpp)
   target_link_libraries(lod_view PRIVATE streetkit)
 

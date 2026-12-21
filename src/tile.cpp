@@ -7,6 +7,8 @@
 #include <iterator>
 #include <sstream>
 
+#include "streetkit/zstd_frame.h"
+
 namespace streetkit {
 namespace {
 
@@ -45,6 +47,45 @@ struct Reader {
         bytes(skip, (4 - count % 4) % 4);
     }
 };
+
+// One line of the world: the lines a v1 manifest and a v2 world file share. False for a word that is not one of them.
+bool readWorldLine(const std::string& word, std::istringstream& s, World& w) {
+    if (word == "latitude") {
+        s >> w.latitude;
+    } else if (word == "start") {
+        s >> w.startEast >> w.startNorth;
+    } else if (word == "street") {
+        size_t id = 0;
+        std::string name;
+        s >> id;
+        std::getline(s >> std::ws, name);
+        if (!name.empty()) w.streets.addName(id, name);
+    } else if (word == "road") {
+        StreetRoad road;
+        s >> road.street;
+        double value = 0;
+        while (s >> value) road.en.push_back(value);
+        if (road.en.size() >= 4) w.streets.roads.push_back(std::move(road));
+    } else if (word == "sign") {
+        StreetSign sign;
+        s >> sign.east >> sign.north >> sign.a >> sign.b;
+        if (s) w.streets.signs.push_back(sign);
+    } else if (word == "place") {
+        Place place;
+        std::string text;
+        s >> place.east >> place.north;
+        std::getline(s >> std::ws, text);
+        const size_t bar = text.find('|');
+        if (!s.fail() && bar != std::string::npos) {
+            place.name = text.substr(0, bar);
+            place.sentence = text.substr(bar + 1);
+            w.places.push_back(std::move(place));
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
 
 constexpr int kMaxMeshes = 16, kMaxVertices = 1 << 24, kMaxIndices = 1 << 26, kMaxCount = 1000000;
 
@@ -147,40 +188,12 @@ bool parseManifest(const std::string& text, const std::string& dir, Manifest& m)
         else if (word == "tile_size") s >> m.tileSize;
         else if (word == "cell") s >> m.cell;
         else if (word == "datum") s >> m.datum;
-        else if (word == "latitude") s >> m.latitude;
+        else if (word == "latitude" || word == "start" || word == "street" || word == "road" || word == "sign" || word == "place") readWorldLine(word, s, m);
         else if (word == "overview") s >> m.overview;
-        else if (word == "start") s >> m.startEast >> m.startNorth;
         else if (word == "tile") {
             TileKey k;
             s >> k.ix >> k.iy;
             if (s) m.tiles.push_back(k);
-        } else if (word == "street") {
-            size_t id = 0;
-            std::string name;
-            s >> id;
-            std::getline(s >> std::ws, name);
-            if (!name.empty()) m.streets.addName(id, name);
-        } else if (word == "road") {
-            StreetRoad road;
-            s >> road.street;
-            double value = 0;
-            while (s >> value) road.en.push_back(value);
-            if (road.en.size() >= 4) m.streets.roads.push_back(std::move(road));
-        } else if (word == "sign") {
-            StreetSign sign;
-            s >> sign.east >> sign.north >> sign.a >> sign.b;
-            if (s) m.streets.signs.push_back(sign);
-        } else if (word == "place") {
-            Place place;
-            std::string text;
-            s >> place.east >> place.north;
-            std::getline(s >> std::ws, text);
-            const size_t bar = text.find('|');
-            if (!s.fail() && bar != std::string::npos) {
-                place.name = text.substr(0, bar);
-                place.sentence = text.substr(bar + 1);
-                m.places.push_back(std::move(place));
-            }
         }
     }
     return header && m.tileSize > 0 && !m.tiles.empty();
@@ -198,26 +211,14 @@ bool loadTile(const std::string& path, Tile& t, std::string* error) {
     return false;
 }
 
-bool parseTile(const uint8_t* data, size_t size, Tile& t, std::string* error) {
+namespace {
+
+// The body both formats share, after the header: heights, colours, meshes, footprints and trees.
+bool readBody(Reader& r, Tile& t, int32_t meshCount, int32_t footprintCount, int32_t treeCount, std::string* error) {
     auto fail = [&](const char* what) {
         if (error) *error = what;
         return false;
     };
-    Reader r{data, size};
-    char magic[8];
-    // PDRTILE1 is the same layout under Ponderosa's name, so tiles it built before streetkit still load.
-    if (!r.bytes(magic, 8) || (std::memcmp(magic, "OTWTILE1", 8) != 0 && std::memcmp(magic, "PDRTILE1", 8) != 0))
-        return fail("not a tile");
-    t = Tile{};
-    if (r.get<uint32_t>() != 1) return fail("unsupported version");
-    t.key.ix = r.get<int32_t>();
-    t.key.iy = r.get<int32_t>();
-    t.size = r.get<float>();
-    t.cell = r.get<float>();
-    t.samples = r.get<int32_t>();
-    const auto meshCount = r.get<int32_t>();
-    const auto footprintCount = r.get<int32_t>();
-    const auto treeCount = r.get<int32_t>();
     if (!r.ok || t.samples < 2 || t.samples > 2049 || meshCount < 0 || meshCount > kMaxMeshes || footprintCount < 0 ||
         footprintCount > kMaxCount || treeCount < 0 || treeCount > kMaxCount)
         return fail("bad header");
@@ -257,6 +258,115 @@ bool parseTile(const uint8_t* data, size_t size, Tile& t, std::string* error) {
     t.trees.resize(static_cast<size_t>(treeCount));
     for (Tree& tree : t.trees) tree = r.get<Tree>();
     return r.ok || fail("truncated");
+}
+
+// The header of format v1 after its magic: version, ix, iy, size, cell, samples, meshes, footprints, trees.
+bool readHeaderV1(Reader& r, Tile& t, int32_t& meshes, int32_t& footprints, int32_t& trees, std::string* error) {
+    if (r.get<uint32_t>() != 1) {
+        if (error) *error = "unsupported version";
+        return false;
+    }
+    t.key.ix = r.get<int32_t>();
+    t.key.iy = r.get<int32_t>();
+    t.size = r.get<float>();
+    t.cell = r.get<float>();
+    t.samples = r.get<int32_t>();
+    meshes = r.get<int32_t>();
+    footprints = r.get<int32_t>();
+    trees = r.get<int32_t>();
+    return true;
+}
+
+// Format v2 after its magic: version, level, ix, iy, size, cell, geometric error, samples, meshes, footprints, trees,
+// extensions.
+bool readHeaderV2(Reader& r, Tile& t, int32_t& meshes, int32_t& footprints, int32_t& trees, int32_t& extensions, std::string* error) {
+    if (r.get<uint32_t>() != 2) {
+        if (error) *error = "unsupported version";
+        return false;
+    }
+    t.level = r.get<int32_t>();
+    t.key.ix = r.get<int32_t>();
+    t.key.iy = r.get<int32_t>();
+    t.size = r.get<float>();
+    t.cell = r.get<float>();
+    t.geometricError = r.get<float>();
+    t.samples = r.get<int32_t>();
+    meshes = r.get<int32_t>();
+    footprints = r.get<int32_t>();
+    trees = r.get<int32_t>();
+    extensions = r.get<int32_t>();
+    if (!r.ok || t.level < 0 || t.level > 30 || extensions < 0 || extensions > kMaxCount) {
+        if (error) *error = "bad header";
+        return false;
+    }
+    return true;
+}
+
+// Extension blocks are `u32 tag, u32 bytes, bytes`; none is known yet, so each is skipped by its length.
+bool skipExtensions(Reader& r, int32_t count, std::string* error) {
+    for (int32_t i = 0; i < count; ++i) {
+        r.get<uint32_t>();
+        const auto length = r.get<uint32_t>();
+        std::vector<uint8_t> skipped;
+        r.array(skipped, length);
+        if (!r.ok) {
+            if (error) *error = "truncated extension";
+            return false;
+        }
+    }
+    return true;
+}
+
+constexpr size_t kMaxTileBytes = size_t{1} << 28;   // what a tile may unpack to
+
+}  // namespace
+
+bool parseTile(const uint8_t* data, size_t size, Tile& t, std::string* error) {
+    if (isZstdFrame(data, size)) {
+        std::vector<uint8_t> plain;
+        return decompressZstd(data, size, plain, kMaxTileBytes, error) && !isZstdFrame(plain.data(), plain.size()) &&
+               parseTile(plain.data(), plain.size(), t, error);
+    }
+    auto fail = [&](const char* what) {
+        if (error) *error = what;
+        return false;
+    };
+    Reader r{data, size};
+    char magic[8];
+    if (!r.bytes(magic, 8)) return fail("not a tile");
+    int32_t meshes = 0, footprints = 0, trees = 0, extensions = 0;
+    Tile parsed;
+    // PDRTILE1 is the same layout under Ponderosa's name, so tiles it built before streetkit still load.
+    if (std::memcmp(magic, "OTWTILE1", 8) == 0 || std::memcmp(magic, "PDRTILE1", 8) == 0) {
+        if (!readHeaderV1(r, parsed, meshes, footprints, trees, error)) return false;
+    } else if (std::memcmp(magic, "SKTILE02", 8) == 0) {
+        if (!readHeaderV2(r, parsed, meshes, footprints, trees, extensions, error)) return false;
+    } else {
+        return fail("not a tile");
+    }
+    if (!readBody(r, parsed, meshes, footprints, trees, error) || !skipExtensions(r, extensions, error)) return false;
+    t = std::move(parsed);
+    return true;
+}
+
+bool parseWorld(const std::string& text, World& out, std::string* error) {
+    std::istringstream in(text);
+    std::string line, word;
+    if (!std::getline(in, line) || line.compare(0, 17, "streetkit-world 1") != 0) {
+        if (error) *error = "not a world file";
+        return false;
+    }
+    World w;
+    while (std::getline(in, line)) {
+        std::istringstream s(line);
+        s >> word;
+        if (!readWorldLine(word, s, w)) {
+            if (error) *error = "unknown line '" + word + "' in the world file";
+            return false;
+        }
+    }
+    out = std::move(w);
+    return true;
 }
 
 }  // namespace streetkit
