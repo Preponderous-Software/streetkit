@@ -11,7 +11,8 @@ from .plane import Plane
 
 ASSIGN_TOLERANCE = 0.3   # metres: wider than detection, so points at ridges and eaves still land on a plane
 REACH = 3                # cells beyond a plane's own points where it may claim more
-SMALLEST_FACE = 12       # cells (0.75 m2 at 0.25 m); smaller patches join their neighbour
+SMALLEST_FACE = 32       # cells (2 m2 at 0.25 m); smaller patches join their neighbour
+SLIVER_WIDTH = 2         # cells: a patch that vanishes when shrunk this far is a strip along an edge, not a face
 
 
 def assign_points(grid: Grid, east, north, height, planes: list[Plane], members: list[np.ndarray]) -> np.ndarray:
@@ -68,12 +69,12 @@ def _neighbours(cells: np.ndarray):
 
 
 def _absorb_slivers(cells: np.ndarray) -> np.ndarray:
-    """Patches smaller than SMALLEST_FACE cells join the plane they touch most."""
+    """Patches that are small or only a strip wide join the plane they touch most, smallest first."""
     cells = cells.copy()
     region = components(cells)
-    for r in range(region.max() + 1):
-        patch = region == r
-        if patch.sum() >= SMALLEST_FACE:
+    patches = sorted((region == r for r in range(region.max() + 1)), key=lambda p: p.sum())
+    for patch in patches:
+        if patch.sum() >= SMALLEST_FACE and (~dilate(~patch, SLIVER_WIDTH) & patch).any():
             continue
         around = cells[dilate(patch) & ~patch]
         around = around[around >= 0]

@@ -21,7 +21,7 @@ MIN_DENSITY = 2.0       # points per square metre of footprint below which the s
 DETECT_CELL = 0.5       # metres, for normals and plane support
 FACE_CELL = 0.25        # metres, for the raster the faces are cut from
 IMPROVEMENT = 0.02      # metres of rmse a roof must gain over the caller's own to replace it
-COVERAGE = 0.7          # share of the points that must lie on some plane
+COVERAGE = 0.5          # share of the points that must lie on some plane
 
 
 def reconstruct_roof(ring: np.ndarray, east, north, height,
@@ -71,4 +71,4 @@ def _no_worse(roof: RoofModel, ring, east, north, height, baseline) -> bool:
         return True
     theirs = baseline(e[covered], n[covered])
     usable = ~np.isnan(theirs)
-    return Score.of(mine[covered][usable], h[covered][usable]).rmse + IMPROVEMENT <= Score.of(theirs[usable], h[covered][usable]).rmse
+    return Score.of(mine[covered][usable], h[covered][usable]).capped + IMPROVEMENT <= Score.of(theirs[usable], h[covered][usable]).capped

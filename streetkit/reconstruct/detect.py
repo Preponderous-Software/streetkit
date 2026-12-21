@@ -13,14 +13,14 @@ from .grid import Grid
 from .normals import cell_normals
 from .plane import Plane, fit_plane
 
-TOLERANCE = 0.12        # metres a point may sit off a plane and still belong to it
+TOLERANCE = 0.15        # metres a point may sit off a plane and still belong to it
 MIN_POINTS = 20         # a plane with fewer points is a chimney, a vent or noise
 TRIALS = 60             # seeds tried per plane
 MAX_PLANES = 24
 MAX_SLOPE = 70.0        # degrees; steeper sheets are walls, not roofs
 NORMAL_AGREE = 25.0     # degrees between a point's local normal and its plane's
-MERGE_ANGLE = 6.0       # degrees
-MERGE_OFFSET = 0.15     # metres
+MERGE_ANGLE = 8.0       # degrees
+MERGE_OFFSET = 0.25     # metres
 FLAT_SNAP = 3.0         # degrees under which a plane is made level
 GIVE_UP = 3             # rounds in a row without a plane
 
