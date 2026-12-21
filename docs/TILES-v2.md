@@ -1,7 +1,9 @@
-# Tile format v2 (draft)
+# Tile format v2
 
-Status: **draft**, for P3 in [ROADMAP.md](ROADMAP.md). Version 1 (`OTWTILE1`, documented at the top of
-`streetkit/tiles.py`) stays readable throughout.
+Status: the manifests and the client selection (`manifest_v2.h`, `lod.h`) and the Python writer
+(`python -m streetkit.tiles_v2`) are implemented; the C++ tile reader for the v2 header is not. For P3 in
+[ROADMAP.md](ROADMAP.md). Version 1 (`OTWTILE1`, documented at the top of `streetkit/adapters/streetkit_tiles.py`) stays
+readable throughout.
 
 ## Why change it
 
@@ -27,15 +29,39 @@ Each level keeps roughly the same bytes per tile:
 | Level | Tile size | Terrain cell | Buildings | Trees |
 |---|---|---|---|---|
 | 0 | 500 m | `cell_m` | full detail (roof fits, windows, shop fronts) | every tree |
-| 1 | 1 km | 2 × | roofs and walls, no facade detail | trees ≥ 6 m |
-| 2 | 2 km | 4 × | boxes at eave height with flat or ridge roofs; footprints under 40 m² dropped | crowns as clusters |
-| 3+ | 4 km+ | 8 ×+ | building blocks merged per city block, with height from the lidar mean | land cover colour only |
+| 1 | 1 km | 2 × | roofs and walls, no windows or trim; roads and paths painted into the ground colour | trees ≥ 6 m |
+| 2 | 2 km | 4 × | one flat-roofed box a footprint, at the mean roof height; footprints under 40 m² dropped | one tree per 8 m square |
+| 3+ | 4 km+ | 8 ×+ | the same boxes, and only those of at least 40 m² × 4^(L-2) (160 m² at level 3) | none; the ground colour carries the woods |
 
 The top level is the smallest one that covers the whole area in a single tile, and it replaces the v1 overview.
+Where a quadrant of a tile has no children below it, the coarse tile still has ground there (the nearest samples,
+extended), since its terrain is one grid; the children mask tells the client there is nothing finer.
+
+How the writer (`streetkit/core/lod.py`) makes a level from the one below it:
+
+- **Terrain.** Every other sample, so the parent has the same sample count over twice the size. The one extra sample
+  all round that normals need comes from the neighbouring tiles of the level below. Colours are the mean of each
+  2 × 2 block.
+- **Roads and paths.** At level 1 their quads are painted into the ground colours (a road is two or three samples
+  wide there) and the meshes go. Levels above carry them only as colour.
+- **Buildings.** Level 1 drops the window faces (the glass colour) and wall faces under 0.5 m (cornices and trim).
+  From level 2 each footprint of at least the minimum area becomes a box: walls from 0.5 m below the lowest wall
+  point to the area-weighted mean roof height, and a flat roof. A tile keeps the biggest footprints that fit 30,000 box vertices, so a level weighs about what
+  the one below it does. Ridge and hip roofs are not kept; the deviation they
+  cause is counted in the error. A footprint with no roof in the mesh is dropped.
+- **Trees.** As the table says. A cluster stands as tall as its tallest tree and is as wide as its crowns together,
+  up to 6 m.
+- **Skirts.** Every tile, level 0 too, gets one more mesh (kind 3) that hangs from the four edges of its ground,
+  `max(cell, geometric error)` deep, in the ground colour at the edge. Where tiles of different levels meet, whichever
+  side is lower shows the other's skirt instead of sky.
 
 **Geometric error:** each tile records the largest error (in metres) of its simplified geometry against level 0.
 The client refines a tile when its projected error exceeds a pixel threshold. That is the same rule as 3D Tiles,
-so exporting to 3D Tiles stays a direct mapping.
+so exporting to 3D Tiles stays a direct mapping. Level 0 has none. The writer bounds it from the level below:
+`max(cell / 2, max(terrain, buildings) + largest error of the children)`, where `terrain` is how far the new ground
+lies from the old by linear interpolation of the samples, and `buildings` is how far the roof lies from its box over
+95% of the roof area of the tile (spires and towers make up the rest, and are not drawn at that level). The half-cell
+floor stands for the small things dropped (trees, trim) and keeps the error rising with the level.
 
 ## Content addressing
 
@@ -52,7 +78,8 @@ Both manifest kinds are UTF-8 text, one record per line, fields separated by sin
 rejects a file with an unknown line, a repeated line, a missing line or a malformed field. `<hash>` is 32 lowercase
 hex digits. A tile key is `<L> <ix> <iy>` as in [Levels](#levels). Heights are metres above `datum`.
 
-The root manifest is small and names only the top subtree:
+The root manifest is small and names only the top subtree. The writer puts it in `manifest2.txt` beside `t/` and
+`m/`, so a folder can hold a v1 set too:
 
 ```
 streetkit-manifest 2
@@ -62,6 +89,7 @@ tile_size <metres>
 levels <count>
 datum <metres>
 subtree_levels <count>
+compression <none | zstd>      (optional, none when absent)
 root <L> <ix> <iy> <hash>
 subtree <L> <ix> <iy> <hash>
 ```
@@ -104,7 +132,14 @@ header   := "SKTILE02" u32 version  i32 level ix iy  f32 size cell geometric_err
 The body is laid out as in v1. Two changes:
 - `extension := u32 tag u32 bytes <bytes>` blocks let later features add data without a format bump (eras, transit
   stops, road markings, a game's own overlay meshes). A reader skips any tag it does not know.
-- Tiles are compressed as whole files (zstd), not per field, and the manifest records the compressed size.
+- Tiles may be compressed as whole files (zstd), not per field, and the manifest records the stored size. The
+  writer does not compress yet, because the C++ side has no decoder: the root manifest says `compression none`, and a
+  zstd step arrives together with the decoder. A tile written with zstd starts with the zstd frame magic, not
+  `SKTILE02`.
+- The skirt is a fourth mesh (kind 3) after the buildings (0), roads (1) and paths (2). The mesh budget's "three
+  meshes a tile" becomes four.
+- Everything else of a v1 set that is not a tile (street names, places, the start position) is not in the v2 files
+  yet; they will be a content-addressed file of their own, named from the root manifest.
 
 ## Client selection
 
@@ -125,8 +160,9 @@ The walker's ground height always comes from the finest tile loaded under it.
 
 ## Open questions
 
-- **Terrain cracks.** Where levels meet, the terrain is not continuous. Skirts (a short wall down from each tile
-  edge) are the usual fix, and are simplest to try first.
-- **Merged blocks at levels 3 and up.** They need a footprint union per city block. Shapely is the likely
-  dependency; it would be an optional extra.
+- **Merged blocks at levels 3 and up.** The writer drops the small footprints and keeps boxes. A footprint union per
+  city block would keep dense districts as solid masses; Shapely is the likely dependency, as an optional extra.
+- **Ridge roofs on boxes** at levels 2 and up.
 - **zstd in the browser build.** It needs a wasm decoder, about 100 KB.
+- **Memory.** The converter holds one level and the next in memory, which is fine for a city and not for a state; the
+  level 0 tiles would have to be read from disk as each parent needs them.

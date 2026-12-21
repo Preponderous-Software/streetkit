@@ -22,6 +22,8 @@ jobs:
         run: uv run --python 3.12 --extra city pytest -q   # city: the extract reader too
       - name: Fixture tiles
         run: uv run --python 3.12 python tests/make_fixture.py build/fixture
+      - name: Fixture tiles, format v2
+        run: uv run --python 3.12 python -m streetkit.tiles_v2 build/fixture build/fixture_v2 --subtree-levels 2   # two, so that the fixture has deeper subtrees
       - name: Headless GL (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
