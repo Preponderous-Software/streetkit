@@ -12,7 +12,8 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
    |                  core/  (pure)                 |
    |  area (grid, CRS)  osm_model  mesh  buildings  |
    |  context  trees  streets  lidar (grid)  roofs  |
-   |  tiles (planning, overview)  accuracy          |
+   |  tiles (planning, overview)  lod  tile_tree    |
+   |  accuracy                                      |
    +-----------------------+------------------------+
                            |  depends only on
                     ports/ (typing.Protocol, one per file)
@@ -22,7 +23,7 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
                     adapters/ (one per file)
    osm_api  osm_xml_file  osm_pbf_extract  overpass_street_names
    usgs_3dep_dem  usgs_lidar  ndsm_tiff  naip_imagery
-   utm_projection  urllib_http  streetkit_tiles
+   utm_projection  urllib_http  streetkit_tiles  streetkit_tiles_v2
 ```
 
 ## The ports
@@ -35,7 +36,7 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
 | `ImagerySource` | `image(area, cache)`: RGB pixels for roof colours | `NaipImagery` |
 | `Projection` | `to_projected`, `to_lonlat`, `epsg` | `UtmProjection` (pyproj) |
 | `HttpClient` | `get`, `download` with retries and a User-Agent | `UrllibHttp` |
-| `TileSink` | `write_tile`, `write_overview`, `write_manifest` | `StreetkitTiles` |
+| `TileSink` | `write_tile`, `write_overview`, `write_manifest` | `StreetkitTiles`, `StreetkitTilesV2` (the pyramid of [TILES-v2.md](TILES-v2.md), by way of `python -m streetkit.tiles_v2`) |
 
 The area owns its projection: `Area.epsg` is `area.json`'s `"epsg"` or the UTM zone of the centre, and `Area.projection`
 is built from it by the composition root (`Area.load(path, UtmProjection)`). Nothing in the core names a zone.
