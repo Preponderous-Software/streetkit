@@ -208,8 +208,31 @@ siblings), and drops what the cut no longer needs. A tile takes a mesh for each 
 roads and paths, and one for its skirt (`mesh_budget.h`: four besides the ground). Room for eight tiles is kept free in
 Strata's 256 meshes so that a tile can be replaced by its four children without a gap. Not yet in it: the night meshes.
 
+## Measured
+
+Old Town Walk's sample (16 level 0 tiles, 5 levels, built with the default 16 px threshold, `lod_view`, a camera at its
+start; every tile of the cut counted, all round the camera, as nothing is culled yet):
+
+| | `compression none` | `compression zstd` |
+|---|---|---|
+| whole set | 60.8 MB | 18.2 MB |
+| top tile alone (first picture, from 1 km) | 822 KB | 127 KB |
+| cut from 300 m up | 8.1 MB | 2.2 MB |
+| cut from street level | 23.0 MB | 6.9 MB |
+| world file | 60.5 KB | 16.7 KB |
+
+A scripted flight from 1 km to street level (`test_stream_v2`) fetches 8.8 MB of zstd tiles in all: the cut at the bottom,
+and the coarser tiles that were drawn on the way. On a whole city (about 900 level 0 tiles, 10 levels) the same flight from
+3 km fetches 18.7 MB; the whole set, all ten levels, is 450 MB under zstd, against about 950 MB for the level 0 tiles alone in
+format v1. The ground grid is about half of a coarse tile (220 to 260 KB of 450 to 490 KB at levels 2 and 3), so most of the
+cut's weight at 3 km is ground; a 32 px threshold takes the whole-city cut from 7.7 MB to 4.2 MB at 300 m and from 5.6 MB to
+2.9 MB at 3 km.
+
 ## Open questions
 
+- **Ground samples at the top levels.** Every level keeps 251 samples a side, so a 4 km tile has 16 m cells and the same
+  bytes of ground as a 500 m one. Fewer samples above level 2, with the geometric error raised to match, would halve the
+  first view of a city; `coarser_terrain` assumes equal counts, so it is not a small change.
 - **Merged blocks at levels 3 and up.** The writer drops the small footprints and keeps boxes. A footprint union per
   city block would keep dense districts as solid masses; Shapely is the likely dependency, as an optional extra.
 - **Ridge roofs on boxes** at levels 2 and up.
