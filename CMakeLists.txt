@@ -28,6 +28,9 @@ if(STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   add_executable(test_transit tests/cpp/test_transit.cpp)
   target_link_libraries(test_transit PRIVATE streetkit)
   add_test(NAME transit COMMAND test_transit)
+  add_executable(test_lod tests/cpp/test_lod.cpp)
+  target_link_libraries(test_lod PRIVATE streetkit)
+  add_test(NAME lod COMMAND test_lod)
 endif()
 
 # Stream (tile_stream.h) draws, so its tests need Strata and a headless surface: Strata is fetched here, pinned in

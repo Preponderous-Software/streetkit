@@ -53,9 +53,12 @@ frame. The root is a `region` (radians, metres) with `refine: ADD` and no conten
 
 ## Limits
 
-- The manifest's datum is used as an ellipsoid height. If it is an orthometric (sea level) height, as with USGS
-  elevation, tiles sit about 17 m too high in Colorado, the geoid undulation there. Against a Cesium terrain the offset
-  matters; against the bare ellipsoid of `--viewer` the tiles simply float at their altitude.
+- Heights: USGS 3DEP elevation is NAVD88, an orthometric (sea level) height, and 3D Tiles wants heights above the
+  ellipsoid. The export adds the geoid undulation at the centre of the tile set (about -17 m in Colorado, so the
+  tiles sit 17 m lower than the raw numbers) from NOAA's GEOID18 grid, which PROJ downloads on first use. If the grid
+  cannot be fetched, or the area is outside North America, a warning says so and the offset is 0; pass
+  `--geoid-offset-m <metres>` (`geoid_offset_m` in Python) to set it, or 0 when the heights are already ellipsoidal.
+  A single offset is used for the whole set, since the undulation changes by centimetres per kilometre.
 - UTM's 0.9996 scale factor is not applied, an error under 0.04 %.
 - Terrain is the full grid at the build's cell size, so a 2 m build is heavy: Old Town Walk's 4 km^2 export is about
   27 MB per km^2. There is one level of detail.

@@ -48,23 +48,51 @@ content always has the same name, so:
 
 ## Manifest
 
-The root manifest is small and names its subtree manifests by hash:
+Both manifest kinds are UTF-8 text, one record per line, fields separated by single spaces, no comments. A reader
+rejects a file with an unknown line, a repeated line, a missing line or a malformed field. `<hash>` is 32 lowercase
+hex digits. A tile key is `<L> <ix> <iy>` as in [Levels](#levels). Heights are metres above `datum`.
+
+The root manifest is small and names only the top subtree:
 
 ```
 streetkit-manifest 2
-name <area>
+name <area, the rest of the line>
 epsg <code>
 tile_size <metres>
 levels <count>
 datum <metres>
+subtree_levels <count>
 root <L> <ix> <iy> <hash>
-subtree <L> <ix> <iy> <hash>     # one line per subtree root, every `subtree_levels` levels
-subtree_levels 4
+subtree <L> <ix> <iy> <hash>
 ```
 
-A subtree manifest lists, for every tile in its 4 levels, its key, hash, byte size and geometric error, plus
-whether its children exist. A client walking down from the root reads only the subtrees it can see. For a city
-that is a few KB to start with, instead of 1.5 MB.
+`root` is the top tile (level `levels - 1`) and its content hash. `subtree` is the manifest of the subtree rooted at
+that same tile. A subtree covers `subtree_levels` levels (4 by default), so a client walking down from the root
+reads only the subtrees it can see: a few KB for a city instead of 1.5 MB. Subtree manifests are stored as
+`m/<2 hex>/<32 hex>.manifest` under the same hash rule as tiles (hash of the manifest bytes).
+
+A subtree manifest:
+
+```
+streetkit-subtree 2
+root <L> <ix> <iy>
+tile <L> <ix> <iy> <hash> <bytes> <geometric_error> <min_height> <max_height> <children>
+subtree <L> <ix> <iy> <hash>
+```
+
+- One `tile` line per tile in the subtree's levels, in any order. `bytes` is the (compressed) file size.
+  `geometric_error` is in metres. `min_height` and `max_height` bound everything the tile draws (terrain, buildings,
+  trees), so a client can build the 3D bounding box `[ix·s, (ix+1)·s) x [iy·s, (iy+1)·s) x [min, max]` and measure
+  distance to it. `min_height <= max_height`.
+- `children` is a decimal 0 to 15: bit `q` is set when the child in quadrant `q` exists. Quadrant bit 0 is the east
+  half (child `ix = 2·ix + 1`) and bit 1 the north half (child `iy = 2·iy + 1`), so 0 is south-west, 1 south-east,
+  2 north-west and 3 north-east. A quadrant with no data has no tile and its bit is clear. Level 0 has no children.
+- A child whose bit is set is either a `tile` line of the same subtree or, for tiles on the subtree's bottom level,
+  the root of a deeper subtree named by a `subtree` line. Nothing else is allowed, and every `tile` other than
+  the subtree root must be the existing child of another `tile` line.
+
+A client that has a `subtree` line but has not fetched that manifest cannot see the children's errors, so it keeps
+the parent drawn and fetches the manifest (see [Client selection](#client-selection)).
 
 ## Tile file
 
@@ -80,12 +108,18 @@ The body is laid out as in v1. Two changes:
 
 ## Client selection
 
-`planStreaming` becomes a traversal from the root:
-1. Refine a tile when its screen-space error exceeds the threshold and its children are available.
+`planStreaming` becomes a traversal from the root (`include/streetkit/lod.h`, `planLod`):
+1. Refine a tile when its screen-space error exceeds the threshold and all of its existing children are known. The
+   error is `geometric_error · viewport_height / (2 · distance · tan(fov / 2))`, with `distance` from the camera to the
+   tile's bounding box (zero inside it, which counts as infinite error).
 2. Keep a parent drawn until all four children are ready, so nothing pops out.
-3. Load in order of screen-space error, highest first.
+3. Load in order of screen-space error, highest first. A tile is ranked by the error of the parent that asked for it
+   (its own error is 0 at level 0), or its own when it has no parent.
 4. Respect the mesh budget (`mesh_budget.h`): a coarse tile is one terrain and one merged mesh, so a view of a
-   whole state stays inside Strata's 256 meshes.
+   whole state stays inside Strata's 256 meshes. The tile count that fits is
+   `(mesh_limit - reserved - night meshes) / (terrain bands + 3)`. When the wanted cut is larger, the farthest tile is
+   merged into its parent (with its siblings) until it fits.
+5. A subtree whose manifest is not loaded is fetched, nearest first, and its parent stays drawn meanwhile.
 
 The walker's ground height always comes from the finest tile loaded under it.
 

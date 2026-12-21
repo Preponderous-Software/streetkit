@@ -24,10 +24,21 @@ def tile_extent(tile: TileData) -> tuple[float, float]:
     return float(min(lows)) - VERTICAL_MARGIN, float(max(highs)) + VERTICAL_MARGIN
 
 
-def write_tileset(manifest: Manifest, extents: dict[tuple[int, int], tuple[float, float]], uri_of) -> dict:
-    """The tileset as a dict. `extents` maps a tile key to its (low, high) local y; `uri_of(key)` names its glb."""
-    geo = Georeference(manifest.epsg)
-    size, datum = manifest.tile_size, manifest.datum
+def centre_of(manifest: Manifest) -> tuple[float, float]:
+    xs = [ix for ix, _ in manifest.keys]
+    ys = [iy for _, iy in manifest.keys]
+    size = manifest.tile_size
+    return (min(xs) + max(xs) + 1) * size / 2, (min(ys) + max(ys) + 1) * size / 2
+
+
+def write_tileset(manifest: Manifest, extents: dict[tuple[int, int], tuple[float, float]], uri_of,
+                  geoid_offset_m: float | None = None) -> dict:
+    """The tileset as a dict. `extents` maps a tile key to its (low, high) local y; `uri_of(key)` names its glb.
+
+    The manifest's datum is a NAVD88 height; 3D Tiles wants ellipsoid heights, so the geoid undulation at the centre
+    is added (see Georeference.for_area for `geoid_offset_m`)."""
+    geo = Georeference.for_area(manifest.epsg, *centre_of(manifest), geoid_offset_m)
+    size, datum = manifest.tile_size, geo.ellipsoid_height(manifest.datum)
     children = [_tile(geo, key, size, datum, extents[key], uri_of(key)) for key in manifest.keys]
     low = min(lo for lo, _ in extents.values())
     high = max(hi for _, hi in extents.values())
@@ -35,7 +46,7 @@ def write_tileset(manifest: Manifest, extents: dict[tuple[int, int], tuple[float
     return {
         "asset": {"version": "1.1", "tilesetVersion": "1", "generator": "streetkit"},
         "geometricError": root_error,
-        "root": {"boundingVolume": {"region": _region(geo, manifest, low, high)}, "geometricError": root_error,
+        "root": {"boundingVolume": {"region": _region(geo, manifest, datum, low, high)}, "geometricError": root_error,
                  "refine": "ADD", "children": children},
     }
 
@@ -52,10 +63,10 @@ def _tile(geo: Georeference, key, size: float, datum: float, extent: tuple[float
     }
 
 
-def _region(geo: Georeference, manifest: Manifest, low: float, high: float) -> list[float]:
+def _region(geo: Georeference, manifest: Manifest, datum: float, low: float, high: float) -> list[float]:
     size = manifest.tile_size
     corners = [(ix * size + dx, (iy + 1) * size - dy) for ix, iy in manifest.keys for dx in (0, size) for dy in (0, size)]
     lonlats = [geo.lonlat(*corner) for corner in corners]
     lons, lats = zip(*lonlats)
     rad = math.radians
-    return [rad(min(lons)), rad(min(lats)), rad(max(lons)), rad(max(lats)), manifest.datum + low, manifest.datum + high]
+    return [rad(min(lons)), rad(min(lats)), rad(max(lons)), rad(max(lats)), datum + low, datum + high]
