@@ -69,6 +69,9 @@ target_link_libraries(my-game PRIVATE streetkit::streetkit strata::static)
 `tile_stream.h` and the `*_view.h` headers draw with Strata, so the game provides `strata::static`; the rest needs no
 GPU. Everything is in `namespace streetkit`.
 
+Tiles also export to glTF 2.0 and OGC 3D Tiles 1.1 (`python -m streetkit.export`, with a CesiumJS viewer): see
+[docs/EXPORT.md](docs/EXPORT.md).
+
 ## Building and testing it
 
 ```sh
