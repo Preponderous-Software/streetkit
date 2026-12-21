@@ -30,8 +30,9 @@ Collins.
   wherever it saw anything, and pinned by hash with the rest of its raw data.
 - **An overview.** With `overview_cell_m`, the whole area is also written at low resolution, and the C++ draws it as
   Strata's terrain under the tiles, so flight sees land all the way to the horizon.
-- **Tiles.** A global grid of UTM squares, each tile self-contained, with a manifest listing every tile by size and
-  hash. The format is documented at the top of `streetkit/tiles.py` and read by `src/tile.cpp`.
+- **Tiles.** A grid of squares in the area's own UTM zone (taken from its centre, or "epsg" in `area.json`), each tile
+  self-contained, with a manifest listing every tile by size and hash. The format is documented at the top of
+  `streetkit/adapters/streetkit_tiles.py` and read by `src/tile.cpp`.
 - **C++.** `include/streetkit/`: the tile and manifest reader, which tiles to stream, a walker that walks, jumps, flies
   and rides a bike, and views for street signs, named places, night lights and the bike's handlebars.
 
@@ -72,6 +73,13 @@ GPU. Everything is in `namespace streetkit`.
 Tiles also export to glTF 2.0 and OGC 3D Tiles 1.1 (`python -m streetkit.export`, with a CesiumJS viewer): see
 [docs/EXPORT.md](docs/EXPORT.md).
 
+## How the code is laid out
+
+`streetkit/core/` is pure logic (geometry, building and roof planning, trees, streets, the tile grid and tile planning),
+`streetkit/ports/` says what it needs from the outside, `streetkit/adapters/` holds one implementation per file (OSM
+files and API, USGS elevation and lidar, NAIP, pyproj, urllib, the tile format), and `streetkit/cli.py` wires them
+together. See `docs/ARCHITECTURE.md`. The older module paths (`streetkit.osm`, `streetkit.geo`, ...) still import.
+
 ## Building and testing it
 
 ```sh
@@ -87,8 +95,11 @@ whole regions ([docs/TILES-v2.md](docs/TILES-v2.md)), finer roofs and roads, exp
 
 ## Limits
 
-- Areas are in UTM zone 13N (EPSG:32613), which covers Colorado; other zones need `geo.py` to take the zone from
-  `area.json`.
+- Data sources are the OSM API or a regional extract, USGS 3DEP elevation, USGS lidar and NAIP imagery, so builds
+  are limited to what those cover (the United States for elevation, lidar and roof colours). Other sources are new
+  adapters; see `docs/ARCHITECTURE.md`.
+- Zones are not widened where Norway and Svalbard bend them, and an area is one projected CRS, so it should not
+  straddle a zone edge by much.
 - Lidar must be on the USGS open bucket, and a survey older than a building cannot see it.
 - Roofs are flat, gabled or hipped over rectangles; mansards, domes and curved roofs are not modelled.
 

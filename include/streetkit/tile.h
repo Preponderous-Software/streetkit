@@ -1,4 +1,4 @@
-// A tile and the manifest, as written by streetkit/tiles.py. Little-endian. No GPU here.
+// A tile and the manifest, as written by streetkit/adapters/streetkit_tiles.py. Little-endian. No GPU here.
 #pragma once
 
 #include <cstdint>

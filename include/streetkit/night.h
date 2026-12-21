@@ -168,7 +168,7 @@ inline uint32_t mixHash(uint32_t hash, uint32_t value) {
 }
 
 // The lit windows of a tile's buildings mesh, on its walls, world positions being tile positions plus (ox, oz). A
-// building is a run of walls ending at its roof, as streetkit/mesh.py writes them, and its first corner names it,
+// building is a run of walls ending at its roof, as streetkit/core/mesh.py writes them, and its first corner names it,
 // so the same windows light on every run. The texture's u picks a stage, for them not all to come on at once.
 inline GlowMesh litWindows(const TileMesh& buildings, float ox, float oz) {
     GlowMesh out;

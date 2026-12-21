@@ -6,9 +6,12 @@ import numpy as np
 import pytest
 
 from streetkit.geo import Area, tile_north_west, tile_of
-from streetkit.mesh import Mesh, clean_ring, points_in_ring, ribbon_quads, signed_area
-from streetkit.osm import OsmData, _join
-from streetkit.tiles import HEADER, MAGIC, build_all, read_manifest, parse_length, tile_name
+from streetkit.core.mesh import Mesh, clean_ring, points_in_ring, ribbon_quads, signed_area
+from streetkit.adapters.osm_xml_file import parse
+from streetkit.adapters.streetkit_tiles import HEADER, MAGIC, StreetkitTiles, read_manifest, tile_name
+from streetkit.build import build_all
+from streetkit.core.buildings import parse_length
+from streetkit.core.osm_model import OsmData, join_ways
 
 
 class FlatDem:
@@ -49,8 +52,8 @@ def test_ribbon_is_as_wide_as_asked():
 
 
 def test_ways_join_into_rings():
-    assert _join([["a", "b"], ["b", "c"], ["c", "a"]])[0][0] == _join([["a", "b"], ["b", "c"], ["c", "a"]])[0][-1]
-    assert _join([["a", "b"], ["b", "c"]]) == []
+    assert join_ways([["a", "b"], ["b", "c"], ["c", "a"]])[0][0] == join_ways([["a", "b"], ["b", "c"], ["c", "a"]])[0][-1]
+    assert join_ways([["a", "b"], ["b", "c"]]) == []
 
 
 def test_parse_length():
@@ -68,13 +71,13 @@ def read_tile(path):
 
 @pytest.fixture
 def built(tmp_path, monkeypatch):
-    from streetkit.osm import Feature
+    from streetkit.core.osm_model import Feature
     monkeypatch.setattr(Area, "centre_utm", lambda self: (1000.0, 2000.0))
     osm = OsmData()
     osm.areas.append(Feature("w1", {"building": "house"}, rings=[np.array([(950.0, 1950.0), (960.0, 1950.0), (960.0, 1956.0), (950.0, 1956.0), (950.0, 1950.0)])]))
     osm.lines.append(Feature("w2", {"highway": "residential"}, line=np.array([(910.0, 2010.0), (1090.0, 2010.0)])))
     osm.points.append(Feature("n3", {"natural": "tree"}, point=(1040.0, 1940.0)))
-    summary = build_all(AREA, osm, FlatDem(), tmp_path)
+    summary = build_all(AREA, osm, FlatDem(), StreetkitTiles(tmp_path))
     return tmp_path, summary
 
 
@@ -129,8 +132,7 @@ FULL_DOWNLOAD = """<?xml version="1.0"?>
 
 
 def test_sanitize_keeps_geometry_and_drops_everything_personal(tmp_path):
-    from streetkit.osm import parse
-    from streetkit.sanitize import KEEP_TAGS, sanitize
+    from streetkit.adapters.osm_xml_file import KEEP_TAGS, sanitize
 
     source = tmp_path / "osm-0-0.osm"
     source.write_text(FULL_DOWNLOAD)
@@ -143,7 +145,7 @@ def test_sanitize_keeps_geometry_and_drops_everything_personal(tmp_path):
         assert gone not in text, gone
     root = ET.fromstring(text)
     assert {t.get("k") for t in root.iter("tag")} <= KEEP_TAGS
-    data = parse([out])
+    data = parse([out], AREA.projection)
     buildings = [a for a in data.areas if a.tags.get("building") == "yes"]
     assert len(buildings) == 1 and buildings[0].tags["height"] == "9"
     assert any(p.tags.get("natural") == "tree" for p in data.points)

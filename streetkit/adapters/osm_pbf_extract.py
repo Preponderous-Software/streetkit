@@ -8,18 +8,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .osm import OsmData, assemble
-from .streets import ROADS
-from .sanitize import KEEP_TAGS as SAMPLE_TAGS
+from ..core.osm_model import KEPT_TAGS, OsmData, assemble
+from ..core.streets import ROADS
+from ..ports.map_source import LonLatBox
+from ..ports.projection import Projection
 
-KEEP_TAGS = SAMPLE_TAGS | {"service"}   # the same tags a committed sample keeps
+KEEP_TAGS = KEPT_TAGS | {"service"}   # the same tags a committed sample keeps
 
 
 def kept(tags) -> dict:
     return {t.k: t.v for t in tags if t.k in KEEP_TAGS}
 
 
-def read_extract(path: Path, west: float, south: float, east: float, north: float) -> OsmData:
+def read_extract(path: Path, west: float, south: float, east: float, north: float, projection: Projection) -> OsmData:
     """Everything with a node inside the lon/lat box. Ways keep every node, so they do not stop at the edge."""
     import osmium
 
@@ -47,7 +48,7 @@ def read_extract(path: Path, west: float, south: float, east: float, north: floa
     Reader().apply_file(str(path), locations=True, idx="flex_mem")
     relations = {rid: ([("way" if t == "w" else t, ref, role) for t, ref, role in members], tags)
                  for rid, (members, tags) in relations.items()}
-    return assemble(nodes, node_tags, ways, relations)
+    return assemble(nodes, node_tags, ways, relations, projection)
 
 
 def read_street_names(path: Path) -> list:
@@ -66,3 +67,13 @@ def read_street_names(path: Path) -> list:
 
     Reader().apply_file(str(path))
     return rows
+
+
+class OsmPbfExtract:
+    """A MapSource over one regional .osm.pbf extract."""
+
+    def __init__(self, path: Path, projection: Projection):
+        self._path, self._projection = path, projection
+
+    def load(self, box: LonLatBox) -> OsmData:
+        return read_extract(self._path, *box, self._projection)

@@ -12,7 +12,8 @@ from streetkit.export.tile_to_glb import terrain_mesh, tile_to_glb, tree_mesh
 from streetkit.export.tileset import tile_extent, write_tileset
 from streetkit.geo import Area
 from streetkit.osm import Feature, OsmData
-from streetkit.tiles import build_all
+from streetkit.adapters.streetkit_tiles import StreetkitTiles
+from streetkit.build import build_all
 
 
 class SlopingDem:
@@ -33,7 +34,7 @@ def tiles(tmp_path_factory):
     osm.lines.append(Feature("w2", {"highway": "residential"}, line=np.array([(910.0, 2010.0), (1090.0, 2010.0)])))
     osm.points.append(Feature("n3", {"natural": "tree"}, point=(1040.0, 1940.0)))
     out = tmp_path_factory.mktemp("tiles")
-    build_all(FixtureArea("fixture", 40.6, -105.0, 100.0, 2, 10.0), osm, SlopingDem(), out)
+    build_all(FixtureArea("fixture", 40.6, -105.0, 100.0, 2, 10.0), osm, SlopingDem(), StreetkitTiles(out))
     return out
 
 

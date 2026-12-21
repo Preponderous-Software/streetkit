@@ -3,7 +3,8 @@
 import argparse
 from pathlib import Path
 
-from ..geo import Area
+from ..adapters.utm_projection import UtmProjection
+from ..core.area import Area
 from .build import build_transit
 from .writer import write_transit
 
@@ -14,7 +15,7 @@ def main() -> None:
     ap.add_argument("area", type=Path)
     ap.add_argument("out", type=Path)
     args = ap.parse_args()
-    data = build_transit(args.feed, Area.load(args.area))
+    data = build_transit(args.feed, Area.load(args.area, UtmProjection))
     write_transit(data, args.out)
     print(f"{len(data.routes)} routes, {len(data.shapes)} shapes, {len(data.trips)} trips -> {args.out}")
 
