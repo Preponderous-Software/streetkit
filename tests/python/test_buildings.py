@@ -291,3 +291,65 @@ def test_surveys_are_newest_first_and_only_where_they_cover():
              {"geometry": {"type": "Polygon", "coordinates": [square]}, "properties": {"name": "NEW_2021"}},
              {"geometry": {"type": "Polygon", "coordinates": [far]}, "properties": {"name": "ELSEWHERE_2023"}}]
     assert surveys_over([(492900.0, 4491900.0, 493100.0, 4492100.0)], index, area) == ["NEW_2021", "OLD_2013_LAS_2015"]
+
+
+def _lidar_with_surveys(monkeypatch, tmp_path, empty):
+    """A USGS source over two surveys that cover the area; those named in `empty` have no points in it."""
+    import json as _json
+    import numpy as np
+    from streetkit.adapters import usgs_lidar
+    from streetkit.core.area import Area
+    from streetkit.adapters.utm_projection import UtmProjection
+    area = Area("c", 40.6, -105.08, 500.0, 1, 2.0).projected_by(UtmProjection(32613))
+    square = [[-106, 40], [-104, 40], [-104, 41], [-106, 41]]
+    index = {"features": [{"geometry": {"type": "Polygon", "coordinates": [square]}, "properties": {"name": n}}
+                          for n in ("OLD_2013_LAS_2015", "NEW_2021")]}
+
+    class Http:
+        def get(self, url, timeout=0):
+            return _json.dumps(index).encode()
+
+    asked = []
+
+    def grid(survey_files, bounds, epsg, source_epsg, noise):
+        asked.append(survey_files)
+        shape = (4, 4)
+        filled = survey_files not in empty
+        return np.full(shape, 3.0), np.zeros(shape), np.full(shape, filled)
+
+    lidar = usgs_lidar.UsgsLidar(Http())
+    monkeypatch.setattr(lidar, "_nodes", lambda bucket, boxes: [])
+    monkeypatch.setattr(lidar, "_download", lambda bucket, keys, cache, workers=12: bucket.rstrip("/").rsplit("/", 1)[1])
+    monkeypatch.setattr(usgs_lidar, "grid_files", grid)
+    monkeypatch.setattr(usgs_lidar, "write", lambda path, bounds, height, leafy: None)
+    return lidar, area, asked
+
+
+def test_an_empty_survey_falls_back_to_the_next_one(monkeypatch, tmp_path):
+    lidar, area, asked = _lidar_with_surveys(monkeypatch, tmp_path, ("NEW_2021",))
+    said = []
+    _, source = lidar.fetch(area, tmp_path, tmp_path, say=said.append)
+    assert asked == ["NEW_2021", "OLD_2013_LAS_2015"]
+    assert source.endswith("OLD_2013_LAS_2015/ept.json")
+    assert any("NEW_2021 has no points" in line for line in said) and said[-1] == "lidar survey used: OLD_2013_LAS_2015"
+
+
+def test_the_newest_survey_wins_when_it_has_points(monkeypatch, tmp_path):
+    lidar, area, asked = _lidar_with_surveys(monkeypatch, tmp_path, ())
+    _, source = lidar.fetch(area, tmp_path, tmp_path, say=lambda text: None)
+    assert asked == ["NEW_2021"] and source.endswith("NEW_2021/ept.json")
+
+
+def test_a_named_survey_is_used_even_when_it_is_empty(monkeypatch, tmp_path):
+    lidar, area, asked = _lidar_with_surveys(monkeypatch, tmp_path, ("NEW_2021",))
+    said = []
+    _, source = lidar.fetch(area, tmp_path, tmp_path, "NEW_2021", say=said.append)
+    assert asked == ["NEW_2021"] and source.endswith("NEW_2021/ept.json")
+    assert "has no points" in said[0] and "trying the next" not in said[0]
+
+
+def test_every_survey_empty_is_an_error(monkeypatch, tmp_path):
+    import pytest
+    lidar, area, _ = _lidar_with_surveys(monkeypatch, tmp_path, ("NEW_2021", "OLD_2013_LAS_2015"))
+    with pytest.raises(RuntimeError, match="none of the surveys"):
+        lidar.fetch(area, tmp_path, tmp_path, say=lambda text: None)
