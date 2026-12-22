@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import cyclades
 from .area import Area, tile_north_west, tile_of
 from .buildings import colours, draw, parse_length, pick, plan_building
 from .context import BuildingContext, Grid
@@ -91,6 +92,11 @@ def build_overview(area: Area, osm: OsmData, painted: list, dem, datum: float) -
         window = (slice(r0, r1 + 1), slice(c0, c1 + 1))
         colours[window][points_in_ring(gx[window], gy[window], ring)] = rgb
 
+    if area.style == "cyclades":
+        shore = dem.height(gx, gy)
+        cyclades.paint_sea(flat := np.clip(colours, 0, 255).astype(np.uint8), shore, gx, gy)
+        colours = flat.astype(np.float32)
+
     # Roofs and roads are smaller than a sample, so they tint it by how much of it they cover.
     roofs, roads = np.zeros((rows, cols), np.float32), np.zeros((rows, cols), np.float32)
     def cover(grid, e, n, amount):
@@ -108,7 +114,8 @@ def build_overview(area: Area, osm: OsmData, painted: list, dem, datum: float) -
             continue
         for a, b in zip(f.line, f.line[1:]):
             cover(roads, *((a + b) / 2), float(np.linalg.norm(b - a)) * width)
-    for grid, rgb in ((roofs, OVERVIEW_ROOF), (roads, ASPHALT)):
+    island = area.style == "cyclades"
+    for grid, rgb in ((roofs, cyclades.ROOFS[0] if island else OVERVIEW_ROOF), (roads, cyclades.ROAD if island else ASPHALT)):
         # Smoothed over its neighbours, so a suburb reads as an even tone rather than speckle.
         pad = np.pad(grid, 1, mode="edge")
         smooth = sum(pad[1 + dy:rows + 1 + dy, 1 + dx:cols + 1 + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9
@@ -144,6 +151,13 @@ def _buildings_of(key) -> tuple:
     context, mesh, counts = s["context"], Mesh(), collections.Counter()
     for f, ring, holes, tags in s["groups"][key]:
         plan = plan_building(ring, holes, tags, f.osm_id, s["lidar"], s["dem"].height, s["origin"], s["datum"])
+        if s["style"] == "cyclades":
+            dem, origin, datum = s["dem"], s["origin"], s["datum"]
+            church = cyclades.is_church(tags, ring, s["spots"])
+            cyclades.shape(plan, tags, f.osm_id, church, float(dem.height(ring[:, 0], ring[:, 1]).max()) - datum)
+            floor_at = lambda p: float(dem.height(p[0] + origin[0], p[1] + origin[1])) - datum
+            counts[f"roof {cyclades.draw(mesh, plan, tags, f.osm_id, church, floor_at, context.party(f), context.street_side)}"] += 1
+            continue
         if s["roof_points"] is not None:
             plan = with_plane_roof(plan, ring, s["origin"], s["roof_points"], s["lidar"])
         look = colours(tags, f.osm_id, context.kind(f, tags, ring), context.roof(f), context.shopfront(f, tags, ring), plan)
@@ -174,7 +188,8 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
         if key is not None:
             groups.setdefault(key, []).append(item)
     _buildings_shared.update(groups=groups, context=context, lidar=lidar, dem=dem, origin=np.array([ox, on]), datum=datum,
-                             roof_points=roof_points)
+                             roof_points=roof_points, style=area.style,
+                             spots=cyclades.worship_spots(osm) if area.style == "cyclades" else [])
     # Measuring a roof against the lidar is the slow part of a build, so tiles' buildings are planned in forked
     # workers that share everything parsed so far. A tile's buildings go in the same order either way.
     order = sorted(groups)
@@ -212,6 +227,8 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
         if area.terrain == "mountain" and hw in TRAIL_HIGHWAYS:
             trail_width, rgb = trail_style(f.tags)
             width = parse_length(f.tags.get("width")) or trail_width
+        if area.style == "cyclades":
+            rgb = cyclades.PAVING if is_path else cyclades.ROAD
         for quad in ribbon_quads(f.line, width):
             ce, cn = np.mean(quad, axis=0)
             key = _inside(float(ce), float(cn), area, keys)
@@ -226,7 +243,7 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
 
     palette = [(84, 118, 62), (98, 132, 70), (74, 108, 58), (108, 136, 74), (88, 114, 70)]
     conifer_palette = [(78, 116, 66), (70, 108, 70), (86, 120, 72), (64, 104, 78), (92, 124, 70)]   # ponderosa and Douglas fir greens
-    stands = Stands(osm, default_conifer=area.terrain == "mountain")
+    stands = Stands(osm, default_conifer=area.terrain == "mountain" and area.style != "cyclades")
     mapped = []
     for f in osm.points:
         if f.tags.get("natural") != "tree":
@@ -234,7 +251,7 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
         key = _inside(*f.point, area, keys)
         if key is None:
             continue
-        height = parse_length(f.tags.get("height")) or (mapped_height(lidar, *f.point) if lidar else None) or 9.0
+        height = parse_length(f.tags.get("height")) or (mapped_height(lidar, *f.point) if lidar else None) or (cyclades.TREE_HEIGHT if area.style == "cyclades" else 9.0)
         if stands.conifers(*np.array([[f.point[0]], [f.point[1]]]), [leaf_class(f.tags)])[0]:
             tiles[key].trees.append((*f.point, height, pick(conifer_palette, f.osm_id), height * CONIFER_CROWN, True))
         else:
@@ -303,6 +320,7 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     east, north = gx[1:-1, 1:-1], gz[1:-1, 1:-1]
     colours = np.clip(np.rint(ground_colours(east, north, area.ground, GRASS)), 0, 255).astype(np.uint8)
     mountain = area.terrain == "mountain"
+    island = area.style == "cyclades"
     if mountain:
         heights = despike(heights, cell)
     # Rock the map names is painted last, over what the slope made of the ground; the rest goes first, so a park does
@@ -314,9 +332,15 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
             if box[2] < east.min() or box[0] > east.max() or box[3] < north.min() or box[1] > north.max():
                 continue
             mask = points_in_ring(east, north, ring)
-            colours[mask] = rgb
+            colours[mask] = cyclades.paint_of(rgb, east, north, heights[1:-1, 1:-1] + datum, mask) if island else rgb
         if rock is False:
-            paint_slopes(colours, heights, east, north, cell)
+            if island:
+                cyclades.paint_slopes(colours, heights, east, north, cell, datum)
+            else:
+                paint_slopes(colours, heights, east, north, cell)
+    if island:
+        cyclades.paint_village(colours, east, north, tile.footprints)
+        cyclades.paint_sea(colours, heights[1:-1, 1:-1] + datum, east, north)
     return samples, heights.astype(np.float32), colours
 
 

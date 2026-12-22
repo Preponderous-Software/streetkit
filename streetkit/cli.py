@@ -39,6 +39,7 @@ from .adapters.usgs_3dep_dem import Dem, Usgs3depFetcher
 from .adapters.usgs_lidar import UsgsLidar
 from .adapters.utm_projection import UtmProjection
 from .build import build_all
+from .core import cyclades
 from .core.accuracy import measure
 from .core.area import Area
 from .core.context import load_overrides
@@ -125,7 +126,8 @@ def _names(args, area, city) -> int:
 
 def _sanitize(args, area, city) -> int:
     out = args.raw / "osm-sample.osm"
-    print(sanitize(sorted(args.fetched.glob("osm-*.osm")), out))
+    keep = cyclades.keep_node if area.style == "cyclades" else None
+    print(sanitize(sorted(args.fetched.glob("osm-*.osm")), out, keep))
     sources.record(args.raw, out)
     return 0
 
