@@ -56,10 +56,24 @@ def _inside(point, ring) -> bool:
     return hit
 
 
-def _corner(centre, roads, rings):
+class _Nearby:
+    """Polylines that can be asked which of them have a vertex within `reach` (square distance) of a point. A bounding box
+    answers most of the questions, so a whole city's roads and buildings are not scanned for each crossing."""
+
+    def __init__(self, lines):
+        self.lines = lines
+        self.low = np.array([l.min(axis=0) for l in lines]).reshape(-1, 2)
+        self.high = np.array([l.max(axis=0) for l in lines]).reshape(-1, 2)
+
+    def near(self, centre, reach):
+        maybe = np.flatnonzero(((self.low - reach < centre) & (centre < self.high + reach)).all(axis=1))
+        return [self.lines[i] for i in maybe if np.abs(self.lines[i] - centre).max(axis=1).min() < reach]
+
+
+def _corner(centre, roads: _Nearby, rings: _Nearby):
     """A spot on the pavement by a crossing: off the road and outside every building, or None."""
-    near_roads = [r for r in roads if np.abs(r - centre).max(axis=1).min() < 80]
-    near_rings = [r for r in rings if np.abs(r - centre).max(axis=1).min() < 60]
+    near_roads = roads.near(centre, 80)
+    near_rings = rings.near(centre, 60)
     for reach in CORNER_M:
         for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
             spot = centre + np.array([sx, sy]) * reach / math.sqrt(2)
@@ -103,7 +117,7 @@ def manifest_lines(area: Area, osm: OsmData, names: dict) -> list:
         for e, n in line:
             at.setdefault((round(float(e), 2), round(float(n), 2)), set()).add(name)
     rings = [np.asarray(f.rings[0]) for f in osm.areas if "building" in f.tags]
-    roads = [line for _, line in named]
+    roads, ring_index = _Nearby([line for _, line in named]), _Nearby(rings)
     signs = []
     for (e, n), crossing in sorted(at.items()):
         if len(crossing) < 2 or not (west <= e <= east and south <= n <= north):
@@ -111,7 +125,7 @@ def manifest_lines(area: Area, osm: OsmData, names: dict) -> list:
         pair = sorted(crossing)[:2]
         if any(s[0] == pair and math.hypot(s[1][0] - e, s[1][1] - n) < SAME_SIGN_M for s in signs):
             continue
-        spot = _corner(np.array([e, n]), roads, rings)
+        spot = _corner(np.array([e, n]), roads, ring_index)
         if spot is not None:
             signs.append((pair, spot))
     lines += [f"sign {s[1][0]:.1f} {s[1][1]:.1f} {ids[s[0][0]]} {ids[s[0][1]]}" for s in signs]

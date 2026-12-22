@@ -33,7 +33,9 @@ public:
 
     // Looks again. Going over every lamp is cheap, but it need not be done each frame. `budget` is how many point
     // lights a frame may have.
-    void update(Stream& stream, const Walker& w, bool flying, size_t budget) {
+    // `stream` is a Stream or a StreamV2: east, north, groundAt, walkable, solids, lamps and setNightLevel.
+    template <class S>
+    void update(S& stream, const Walker& w, bool flying, size_t budget) {
         level_ = on_ ? nightLevel(elevation_) : 0;
         stream.setNightLevel(level_);
         items_.clear();

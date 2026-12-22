@@ -59,8 +59,8 @@ benchmark ([BENCHMARK.md](BENCHMARK.md)). Overture buildings, WorldCover and the
   - content-addressed tile files, so an update ships only the tiles that changed;
   - a manifest split by quadrant, so a client reads only what it needs.
 - Streaming over HTTP with immutable caching, so a browser can walk a whole city without downloading it first. Done as
-  `HttpTileSource` and `StreamV2` (`stream_v2.h`), with whole-file zstd; next, a game that uses them (a city in the browser)
-  and the night meshes in `StreamV2`.
+  `HttpTileSource` and `StreamV2` (`stream_v2.h`), with whole-file zstd; frustum culling and the night meshes are in
+  too; next, a game that uses them (a city in the browser).
 - A county build, then the three-county region, then Colorado. The spike measured 8.25 MB/km² at full detail, so
   only towns and cities can be kept at full detail; open land lives in the coarse levels.
 

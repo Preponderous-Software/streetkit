@@ -3,13 +3,16 @@
 //
 // A tile is refined into its children while its screen-space error is above the threshold. Where the children are not
 // ready the parent stays drawn, so a view has no holes. The mesh budget (mesh_budget.h) caps how many tiles are drawn:
-// the farthest ones are merged into coarser tiles first.
+// the farthest ones are merged into coarser tiles first. A tile outside the camera's frustum is not refined (it stays as
+// coarse as the view first meets it), so turning the camera never shows a hole and looking one way costs no fine tiles
+// in the other directions.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -59,9 +62,18 @@ struct LodBudget {
     int terrainBands = 1;   // meshes the ground of one tile is cut into (see terrainBandsFor)
 };
 
+// Where the camera points, in grid axes (east, north, up). The vectors need not be unit length, but `forward` and `up`
+// must not be parallel; `up` is the screen's up (looking straight down it is the direction that is up on the screen).
+struct LodLook {
+    double forward[3] = {0, 1, 0};
+    double up[3] = {0, 0, 1};
+    double aspect = 16.0 / 9.0;   // width / height of the viewport
+};
+
 struct LodView {
     double east = 0, north = 0, height = 0;   // the camera, grid metres and metres above the datum
     double verticalFov = 1.0;                 // radians
+    std::optional<LodLook> look;              // when absent nothing is culled: every direction counts as seen
     double viewportHeightPx = 1080;
     double sseThresholdPx = 16;
     int maxTiles = 256;
@@ -99,9 +111,47 @@ namespace detail {
 
 constexpr double kThresholdStep = 1.25;   // how much coarser each try is while the budget is exceeded
 
+struct Vec3 {
+    double x = 0, y = 0, z = 0;
+};
+inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+inline Vec3 operator*(Vec3 a, double k) { return {a.x * k, a.y * k, a.z * k}; }
+inline double dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+inline Vec3 unit(Vec3 a) { return a * (1.0 / std::max(std::sqrt(dot(a, a)), 1e-12)); }
+
+// The four side planes of the view frustum, each with its normal pointing inwards and passing through the camera.
+class Frustum {
+public:
+    Frustum(const LodLook& look, double verticalFov) {
+        const Vec3 f = unit({look.forward[0], look.forward[1], look.forward[2]});
+        const Vec3 r = unit(cross(f, {look.up[0], look.up[1], look.up[2]}));
+        const Vec3 u = cross(r, f);
+        const double v = verticalFov / 2, h = std::atan(std::tan(v) * look.aspect);
+        normals_[0] = r * std::cos(h) + f * std::sin(h);
+        normals_[1] = r * -std::cos(h) + f * std::sin(h);
+        normals_[2] = u * std::cos(v) + f * std::sin(v);
+        normals_[3] = u * -std::cos(v) + f * std::sin(v);
+    }
+
+    // Whether the box [low, high] seen from `eye` lies wholly outside one of the planes.
+    bool excludes(Vec3 eye, Vec3 low, Vec3 high) const {
+        for (const Vec3& n : normals_) {
+            const Vec3 far{n.x >= 0 ? high.x : low.x, n.y >= 0 ? high.y : low.y, n.z >= 0 ? high.z : low.z};   // the corner most inside
+            if (dot(n, far + eye * -1.0) < 0) return true;
+        }
+        return false;
+    }
+
+private:
+    Vec3 normals_[4];
+};
+
 class LodPlanner {
 public:
-    LodPlanner(const TileTree& tree, const LodView& view, const std::set<TileId>& ready) : tree_(tree), view_(view), ready_(ready) {}
+    LodPlanner(const TileTree& tree, const LodView& view, const std::set<TileId>& ready) : tree_(tree), view_(view), ready_(ready) {
+        if (view.look) frustum_.emplace(*view.look, view.verticalFov);
+    }
 
     LodPlan plan() {
         const TileEntry* top = tree_.find(tree_.root());
@@ -126,6 +176,14 @@ private:
         const double dy = outside(view_.north, t.id.iy * size, (t.id.iy + 1) * size);
         const double dz = outside(view_.height, t.minHeight, t.maxHeight);
         return std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    // Whether the tile's box is out of the camera's sight.
+    bool unseen(const TileEntry& t) const {
+        if (!frustum_) return false;
+        const double size = unitSize(t.id.level);
+        return frustum_->excludes({view_.east, view_.north, view_.height}, {t.id.ix * size, t.id.iy * size, t.minHeight},
+                                  {(t.id.ix + 1) * size, (t.id.iy + 1) * size, t.maxHeight});
     }
 
     static double outside(double v, double low, double high) { return std::max({low - v, 0.0, v - high}); }
@@ -159,7 +217,7 @@ private:
 
     void refine(const TileEntry& t, double threshold, std::vector<TileId>& cut) {
         std::vector<const TileEntry*> children;
-        const bool wanted = t.children != 0 && screenError(t) > threshold;
+        const bool wanted = t.children != 0 && screenError(t) > threshold && !unseen(t);
         if (wanted && childrenOf(t, children) == Children::Known) {
             for (const TileEntry* c : children) refine(*c, threshold, cut);
         } else {
@@ -250,6 +308,7 @@ private:
     const TileTree& tree_;
     const LodView& view_;
     const std::set<TileId>& ready_;
+    std::optional<Frustum> frustum_;
     std::set<TileId> cut_, refined_, wanted_;
     std::map<TileId, double> subtrees_;
     std::vector<TileId> draw_, idealCut_;

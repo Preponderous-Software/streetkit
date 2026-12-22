@@ -1,7 +1,7 @@
 """Levels of detail for tile format v2 (docs/TILES-v2.md): builds a tile from the four tiles below it.
 
 A parent has the same number of terrain samples as a child and twice the cell, so it holds four children's ground at
-half the resolution. What stands on the ground is simplified by level: facade detail goes first, then buildings
+half the resolution, except at COARSE_TERRAIN_LEVEL, which has a quarter of the samples (the levels above keep that count). What stands on the ground is simplified by level: facade detail goes first, then buildings
 become boxes and shrink to the large ones, trees thin out into clusters and then vanish, and so do the narrow ribbons
 of paths and roads. Pure: numpy arrays in, numpy arrays out, no files.
 
@@ -27,6 +27,7 @@ FACADE_DETAIL_HEIGHT = 0.5     # walls shorter than this (cornices, trim) are de
 BOX_MIN_AREA = 40.0            # m2 of footprint kept at level 2; each level above asks four times more
 BOX_VERTICES_PER_CORNER = 5        # a box has four wall vertices and one roof vertex for each corner of its footprint
 BOX_FOUNDATION = 0.5           # boxes start this far below the wall's lowest point, so a slope shows no gap
+COARSE_TERRAIN_LEVEL = 1      # from here a tile has a quarter of the ground samples of the level below it; the levels above keep that count
 TREE_MIN_HEIGHT = 6.0          # trees thinner than this are dropped at level 1
 TREE_CLUSTER = 8.0             # metres: level 2 merges the trees of each such square into one
 LAST_TREE_LEVEL = 2
@@ -324,35 +325,53 @@ def _bilinear_double(a: np.ndarray) -> np.ndarray:
     return fine
 
 
+def terrain_step(level: int, child_cells: int) -> int:
+    """How many of the finer level's samples one sample of this level spans: 2, except at COARSE_TERRAIN_LEVEL, which has
+    a quarter of the samples (half a side) when the child's cells divide by 2."""
+    return 4 if level == COARSE_TERRAIN_LEVEL and child_cells % 2 == 0 else 2
+
+
+def _block_mean(total: np.ndarray, count: np.ndarray, step: int) -> tuple:
+    """Sums of step x step blocks of the (rows, cols) arrays, which are as large as the blocks need."""
+    rows = total.shape[0] // step
+    shape = (rows, step, rows, step) + total.shape[2:]
+    return total.reshape(shape).sum(axis=(1, 3)), count.reshape(rows, step, rows, step).sum(axis=(1, 3))
+
+
 def coarser_terrain(below: dict, level: int, ix: int, iy: int, samples: int) -> tuple:
     """(heights, colours, deviation): the ground of the tile at (level, ix, iy) from the tiles `below` it, every other
-    sample, and how far (metres) its surface lies from the finer one, by linear interpolation."""
+    sample (every fourth at COARSE_TERRAIN_LEVEL, see terrain_step), and how far (metres) its surface lies from the finer
+    one, by linear interpolation. `samples` is the finer tiles' count."""
     n = samples - 1
-    span = 2 * n + 5
+    step = terrain_step(level, n)
+    margin = step                                  # fine samples kept all round: the ring one coarse sample out
+    span = 2 * n + 1 + 2 * margin
+    out = 2 * n // step + 1                        # samples of the result a side
     mosaic = np.full((span, span), np.nan, np.float32)
-    colour = np.full((2 * n + 2, 2 * n + 2, 3), np.nan, np.float32)
+    colour = np.full((step * out, step * out, 3), np.nan, np.float32)
     for cx in range(2 * ix - 1, 2 * ix + 3):
         for cy in range(2 * iy - 1, 2 * iy + 3):
             tile = below.get((cx, cy))
             if tile is None:
                 continue
-            row, col = (2 * iy + 1 - cy) * n + 1, (cx - 2 * ix) * n + 1
+            row, col = margin + (2 * iy + 1 - cy) * n - 1, margin + (cx - 2 * ix) * n - 1   # where the tile's own ring begins
             _place(mosaic, tile.heights, row, col)
             if 2 * ix <= cx <= 2 * ix + 1 and 2 * iy <= cy <= 2 * iy + 1:
-                _place(colour, tile.colours.astype(np.float32), row - 1, col - 1)
+                _place(colour, tile.colours.astype(np.float32), row - margin + 1, col - margin + 1)
     known = ~np.isnan(mosaic)
     heights = fill_holes(mosaic)
-    fine = _bilinear_double(heights[::2, ::2])
-    inside = (slice(2, 2 * n + 3), slice(2, 2 * n + 3))
+    coarse = heights[::step, ::step]
+    fine = coarse
+    for _ in range(step // 2):
+        fine = _bilinear_double(fine)
+    inside = (slice(margin, margin + 2 * n + 1),) * 2
     seen = known[inside]
     deviation = float(np.abs(fine[inside] - heights[inside])[seen].max()) if seen.any() else 0.0
     count = (~np.isnan(colour[:, :, 0])).astype(np.float32)
-    total = np.nan_to_num(colour)
-    block = lambda a: a[0:2 * n + 1:2, 0:2 * n + 1:2] + a[1:2 * n + 2:2, 0:2 * n + 1:2] + a[0:2 * n + 1:2, 1:2 * n + 2:2] + a[1:2 * n + 2:2, 1:2 * n + 2:2]
-    weight = block(count)
-    mean = block(total) / np.maximum(weight, 1)[..., None]
+    total, weight = _block_mean(np.nan_to_num(colour), count, step)
+    mean = total / np.maximum(weight, 1)[..., None]
     mean[weight == 0] = GRASS
-    return heights[::2, ::2].astype(np.float32), np.round(mean).astype(np.uint8), deviation
+    return coarse.astype(np.float32), np.round(mean).astype(np.uint8), deviation
 
 
 def ground_sampler(heights: np.ndarray, size: float):
@@ -367,8 +386,9 @@ def coarsen(below: dict, level: int, ix: int, iy: int) -> TileContent:
     quadrants = {q: below.get((2 * ix + (q & 1), 2 * iy + (q >> 1))) for q in range(4)}
     kids = {q: t for q, t in quadrants.items() if t is not None}
     sample = next(iter(kids.values()))
-    size, cell = sample.size * 2, sample.cell * 2
     heights, colours, terrain_deviation = coarser_terrain(below, level, ix, iy, sample.samples)
+    size, samples = sample.size * 2, heights.shape[0] - 2
+    cell = size / (samples - 1)
 
     def offsets(t):
         return (t.ix - 2 * ix) * t.size, (2 * iy + 1 - t.iy) * t.size
@@ -389,8 +409,12 @@ def coarsen(below: dict, level: int, ix: int, iy: int) -> TileContent:
     meshes = {k: m for k, m in meshes.items() if len(m)}
 
     child_error = max(t.error for t in kids.values())
-    error = max(cell / 2, max(terrain_deviation, building_deviation) + child_error)
-    return TileContent(level, ix, iy, size, cell, sample.samples, heights, colours, meshes, footprints,
+    # The floor is half the cell the tile would have with the full sample count, so that fewer samples raise the error only
+    # by the ground they really lose (terrain_deviation), not by the wider cell.
+    full_cells = (sample.samples - 1) * (2 if sample.level >= COARSE_TERRAIN_LEVEL else 1)
+    floor = size / full_cells / 2
+    error = max(floor, max(terrain_deviation, building_deviation) + child_error)
+    return TileContent(level, ix, iy, size, cell, samples, heights, colours, meshes, footprints,
                        thin_trees(trees, level), error, sum(1 << q for q in kids))
 
 

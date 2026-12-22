@@ -119,6 +119,14 @@ LodView viewAt(double east, double north, double height) {
     return v;
 }
 
+LodView lookingAt(double east, double north, double height, double forwardEast, double forwardNorth, double forwardUp) {
+    LodView v = viewAt(east, north, height);
+    LodLook look;
+    look.forward[0] = forwardEast, look.forward[1] = forwardNorth, look.forward[2] = forwardUp;
+    v.look = look;
+    return v;
+}
+
 double areaOf(const std::vector<TileId>& tiles) {
     double area = 0;
     for (const TileId& t : tiles) {
@@ -146,6 +154,51 @@ int levelAt(const std::vector<TileId>& tiles, double east, double north) {
 bool has(const std::vector<TileId>& tiles, const TileId& id) { return std::find(tiles.begin(), tiles.end(), id) != tiles.end(); }
 
 constexpr double kWholeArea = 4000.0 * 4000.0;
+
+void testFrustumExcludesBoxesOutsideTheSides() {
+    LodLook look;   // looking north, 60 degrees tall, 16:9
+    const detail::Frustum frustum(look, kPi / 3);
+    const detail::Vec3 eye{0, 0, 0};
+    CHECK(!frustum.excludes(eye, {-5, 100, -5}, {5, 110, 5}));          // dead ahead
+    CHECK(frustum.excludes(eye, {-5, -110, -5}, {5, -100, 5}));         // behind
+    CHECK(frustum.excludes(eye, {200, 10, -5}, {210, 20, 5}));          // far to the east, barely ahead
+    CHECK(!frustum.excludes(eye, {-1000, -1000, -1000}, {1000, 1000, 1000}));   // the camera is inside
+    CHECK(frustum.excludes(eye, {-5, 100, 500}, {5, 110, 510}));        // far above the view
+    CHECK(!frustum.excludes(eye, {80, 100, -5}, {90, 110, 5}));         // 40 degrees right, inside the 51 degree half width
+    CHECK(frustum.excludes(eye, {130, 100, -5}, {140, 110, 5}));        // 53 degrees right
+}
+
+void testLookingAwayDoesNotRefineBehind() {
+    const World w;
+    const TileTree tree = fullTree(w);
+    const LodPlan north = planLod(tree, lookingAt(2100, 2100, 2, 0, 1, 0), w.allTiles);
+    const LodPlan unculled = planLod(tree, viewAt(2100, 2100, 2), w.allTiles);
+    CHECK(levelAt(north.draw, 2150, 2300) == levelAt(unculled.draw, 2150, 2300));   // ahead keeps its detail
+    CHECK(levelAt(north.draw, 1900, 1800) > levelAt(unculled.draw, 1900, 1800));       // behind is coarser
+    CHECK(north.cut.size() < unculled.cut.size());
+    CHECK(areaOf(north.draw) == kWholeArea);                                          // and still nothing is bare
+}
+
+void testTurningKeepsTheViewCovered() {
+    const World w;
+    const TileTree tree = fullTree(w);
+    const LodPlan north = planLod(tree, lookingAt(2100, 2100, 2, 0, 1, 0), w.allTiles);
+    const std::set<TileId> loaded(north.draw.begin(), north.draw.end());
+    const LodPlan south = planLod(tree, lookingAt(2100, 2100, 2, 0, -1, 0), loaded);
+    CHECK(areaOf(south.draw) == kWholeArea);                      // the tiles already in stay until the new ones arrive
+    CHECK(!south.load.empty());
+    for (const TileRequest& r : south.load) CHECK(!loaded.count(r.id));
+}
+
+void testLookingStraightDownIsSeenAllAround() {
+    const World w;
+    const TileTree tree = fullTree(w);
+    LodView down = lookingAt(2100, 2100, 300, 0, 0, -1);
+    down.look->up[1] = 1;
+    const LodPlan plan = planLod(tree, down, w.allTiles);
+    CHECK(areaOf(plan.draw) == kWholeArea);
+    CHECK(levelAt(plan.draw, 2110, 2110) == 0);
+}
 
 void testManifestRoundTrip() {
     const World w;
@@ -437,6 +490,10 @@ int main() {
     testRootSubtreeIsFetchedFirst();
     testCameraInCornerRefinesThereOnly();
     testFlyingUpCoarsens();
+    testFrustumExcludesBoxesOutsideTheSides();
+    testLookingAwayDoesNotRefineBehind();
+    testTurningKeepsTheViewCovered();
+    testLookingStraightDownIsSeenAllAround();
     testMissingChildKeepsParent();
     testHolesAppearOnlyWhereNothingCoarserIsReady();
     testFlyingUpKeepsTheFineTilesUntilTheCoarseOneIsIn();

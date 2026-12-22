@@ -15,6 +15,7 @@
 
 #include "mesh_budget.h"
 #include "night.h"
+#include "night_textures.h"
 #include "streaming.h"
 #include "strata/strata.h"
 #include "terrain_mesh.h"
@@ -108,7 +109,7 @@ public:
         trees_.clear();
         meshCount_ = 0;
         blocked_ = refused_ = false;
-        poolTexture_ = windowTexture_ = 0;
+        textures_ = NightTextures{};
         if (overview_) showOverview(*overview_);   // nothing survives a lost context, the terrain included
     }
 
@@ -159,14 +160,14 @@ public:
     // the alpha of their textures fades them, so this is a small upload through the dusk and nothing otherwise. By day
     // they are moved out of sight as well: invisible pixels are still paid for.
     bool setNightLevel(float level) {
-        const int step = static_cast<int>(std::lround(std::clamp(level, 0.0f, 1.0f) * kNightSteps));
+        const int step = nightStepOf(level);
         if (step == nightStep_) return true;
         const bool turned = (step > 0) != (nightStep_ > 0);
         nightStep_ = step;
         if (turned)
             for (const auto& entry : tiles_)
                 for (uint32_t id : entry.second.night) moveNight(id);
-        return !poolTexture_ || writeNightTextures(false);
+        return !textures_.created() || writeNightTextures();
     }
     int meshes() const { return meshCount_; }
     int tileMeshes(TileKey k) const { const auto t = tiles_.find(k); return t == tiles_.end() ? 0 : static_cast<int>(t->second.ids.size()); }
@@ -230,25 +231,10 @@ private:
         return add(mesh, l);
     }
 
-    static constexpr int kNightSteps = 64, kPoolTexels = 32;
-    static constexpr float kPoolStrength = 0.5f;
-
-    // Both textures are alpha over white, and the meshes' colours supply the warmth.
-    bool writeNightTextures(bool create) {
-        const float level = static_cast<float>(nightStep_) / kNightSteps;
-        std::vector<uint8_t> pool(kPoolTexels * kPoolTexels * 4, 255), windows(kWindowStages * 4, 255);
-        for (int y = 0; y < kPoolTexels; ++y) {
-            for (int x = 0; x < kPoolTexels; ++x) {
-                const float u = (static_cast<float>(x) + 0.5f) / kPoolTexels * 2 - 1, v = (static_cast<float>(y) + 0.5f) / kPoolTexels * 2 - 1;
-                pool[static_cast<size_t>(y * kPoolTexels + x) * 4 + 3] = static_cast<uint8_t>(255 * poolShape(std::hypot(u, v)) * kPoolStrength * level);
-            }
-        }
-        for (int i = 0; i < kWindowStages; ++i) windows[static_cast<size_t>(i) * 4 + 3] = static_cast<uint8_t>(255 * windowStageLevel(i, level));
-        if (create)
-            return check(strata_create_texture_rgba8(engine_, kPoolTexels, kPoolTexels, pool.data(), STRATA_TEXTURE_CLAMP_U | STRATA_TEXTURE_CLAMP_V, &poolTexture_), "pool texture") &&
-                   check(strata_create_texture_rgba8(engine_, kWindowStages, 1, windows.data(), STRATA_TEXTURE_NEAREST, &windowTexture_), "window texture");
-        return check(strata_update_texture_rgba8(engine_, poolTexture_, 0, 0, kPoolTexels, kPoolTexels, pool.data()), "pool texture") &&
-               check(strata_update_texture_rgba8(engine_, windowTexture_, 0, 0, kWindowStages, 1, windows.data()), "window texture");
+    bool writeNightTextures() {
+        if (textures_.write(engine_, nightStep_)) return true;
+        std::fprintf(stderr, "streetkit: night textures: %s\n", strata_last_error());
+        return false;
     }
 
     void moveNight(uint32_t id) {
@@ -258,19 +244,8 @@ private:
 
     bool addGlow(const GlowMesh& g, uint32_t texture, Loaded& l) {
         if (g.empty()) return true;
-        StrataTexturedMesh mesh{};
-        mesh.mesh.positions = g.positions.data();
-        mesh.mesh.normals = g.normals.data();
-        mesh.mesh.colors = g.colors.data();
-        mesh.mesh.indices = g.indices.data();
-        mesh.mesh.vertex_count = static_cast<int32_t>(g.vertices());
-        mesh.mesh.index_count = static_cast<int32_t>(g.indices.size());
-        mesh.mesh.color[0] = mesh.mesh.color[1] = mesh.mesh.color[2] = mesh.mesh.color[3] = 1;
-        mesh.uvs = g.uvs.data();
-        mesh.texture = texture;
-        mesh.flags = STRATA_MESH_UNLIT | STRATA_MESH_TRANSLUCENT;
         uint32_t id = 0;
-        const StrataStatus st = strata_add_textured_mesh(engine_, &mesh, &id);
+        const StrataStatus st = addGlowMesh(engine_, g, texture, &id);
         if (st != STRATA_OK) {
             refused_ = isMeshLimit();
             if (!refused_) check(st, "night mesh");
@@ -306,7 +281,7 @@ private:
             const float x = static_cast<float>(lamp.east - east(0)), z = static_cast<float>(north(0) - lamp.north);
             if (keyAt(x, z) == k && !solids_.inside(x, z)) addPool(pools, x, z, ground);
         }
-        return addGlow(pools, poolTexture_, l);
+        return addGlow(pools, textures_.pool, l);
     }
 
     // One tile on its way in. Its steps run in order: the terrain, each building mesh, the solids, each building's lit
@@ -404,14 +379,14 @@ private:
             solids_.add(p.l.tile, p.ox, p.oz);
             p.night = nightFits();
             p.stage = p.night ? Pending::Windows : Pending::Finish;
-            if (p.night && !poolTexture_) ok = writeNightTextures(true);
+            if (p.night && !textures_.created()) ok = writeNightTextures();
             break;
         case Pending::Windows: {
             spent = &times_.night;
             while (p.next < p.l.tile.meshes.size() && p.l.tile.meshes[p.next].kind != 0) ++p.next;   // the next building
             if (p.next < p.l.tile.meshes.size()) {
                 const TileMesh& m = p.l.tile.meshes[p.next++];
-                ok = addGlow(litWindows(m, p.ox, p.oz), windowTexture_, p.l);
+                ok = addGlow(litWindows(m, p.ox, p.oz), textures_.windows, p.l);
             }
             if (p.next >= p.l.tile.meshes.size()) p.stage = Pending::Pools;
             break;
@@ -557,7 +532,7 @@ private:
     Solids solids_;
     std::vector<StrataRenderItem> trees_, near_;
     std::vector<Lamp> lamps_;
-    uint32_t poolTexture_ = 0, windowTexture_ = 0;
+    NightTextures textures_;
     const Overview* overview_ = nullptr;
     int nightStep_ = 0;
     int viewBands_ = 1, viewTiles_ = 1;   // the plan for the view (see planView)

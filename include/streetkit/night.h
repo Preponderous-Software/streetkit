@@ -18,6 +18,7 @@ constexpr float kLampSide = 7;         // metres from the road's middle, to the 
 constexpr float kLampKerb = 5;         // no lamp this close to the middle of any named road
 constexpr float kLampGap = 20;         // two roads running side by side do not each get a lamp here
 constexpr size_t kMostLamps = 1800;
+constexpr size_t kMostLampsPerTile = 400;   // StreamV2 places them a tile at a time: a pool mesh of 25 vertices a lamp stays small
 constexpr float kLampHeight = 4.5f;
 constexpr float kPoolRadius = 18;      // the light on the ground around a lamp
 constexpr float kPoolLift = 0.35f;     // above the road, which is 0.12 above the ground, and paths at 0.2
@@ -92,8 +93,16 @@ private:
     std::vector<Box> boxes_;
 };
 
-// Lamps along the named roads, a lamp every kLampSpacing metres, swapping sides as real ones do, never on a roadway.
-inline std::vector<Lamp> placeLamps(const Streets& streets) {
+// A rectangle of the grid, metres; the default is all of it.
+struct LampArea {
+    double west = -1e18, south = -1e18, east = 1e18, north = 1e18;
+    bool holds(double e, double n) const { return e >= west && e < east && n >= south && n < north; }
+};
+
+// Lamps along the named roads, a lamp every kLampSpacing metres, swapping sides as real ones do, never on a roadway. Only
+// those inside `area`, at most `most`: the places are those of the whole map's walk, so a tile's lamps are where they would
+// be on the map, except that lamps of neighbouring tiles do not count for the gap between two roads at a tile's edge.
+inline std::vector<Lamp> placeLamps(const Streets& streets, const LampArea& area = {}, size_t most = kMostLamps) {
     std::vector<Lamp> lamps;
     const RoadBoxes roads(streets);
     auto clear = [&](double east, double north) {
@@ -114,7 +123,7 @@ inline std::vector<Lamp> placeLamps(const Streets& streets) {
                 const double along = next - walked, x = ax + ux * along, y = ay + uy * along;
                 for (int s : {side, -side}) {  // the far verge when this one is taken
                     const double east = x - uy * s * kLampSide, north = y + ux * s * kLampSide;
-                    if (lamps.size() < kMostLamps && clear(east, north)) {
+                    if (lamps.size() < most && area.holds(east, north) && clear(east, north)) {
                         lamps.push_back({east, north});
                         break;
                     }

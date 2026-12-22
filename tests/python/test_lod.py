@@ -74,7 +74,8 @@ def test_trees_thin_into_clusters_and_then_vanish():
     assert len(lod.thin_trees(trees, 3)) == 0
 
 
-def test_the_coarser_ground_is_every_other_sample_and_exact_on_a_slope():
+def test_the_coarser_ground_is_every_other_sample_and_exact_on_a_slope(monkeypatch):
+    monkeypatch.setattr(lod, "COARSE_TERRAIN_LEVEL", 99)   # the full count at every level
     below = {}
     for ix in range(2):
         for iy in range(2):
@@ -87,6 +88,45 @@ def test_the_coarser_ground_is_every_other_sample_and_exact_on_a_slope():
     assert parent.heights[1, 1] == pytest.approx(below[(0, 1)].heights[1, 1])          # its north-west corner
     assert parent.heights[2, 3] == pytest.approx(below[(0, 1)].heights[2 * 1 + 1, 2 * 2 + 1])
     assert parent.error == 2.0   # a slope loses nothing; the floor is half the cell
+
+
+def test_the_ground_has_a_quarter_of_the_samples_from_the_coarse_terrain_level_and_keeps_that_count_above(monkeypatch):
+    monkeypatch.setattr(lod, "COARSE_TERRAIN_LEVEL", 2)
+    below = {}
+    for ix in range(2):
+        for iy in range(2):
+            t = slab(5, 4.0, lambda x, z, ix=ix, iy=iy: 0.05 * (x + 16.0 * ix) - 0.02 * (z + 16.0 * (1 - iy)))
+            t.level, t.ix, t.iy = 1, ix, iy
+            below[(ix, iy)] = t
+    parent = lod.coarsen(below, 2, 0, 0)
+    assert parent.samples == 3 and parent.size == 32.0 and parent.cell == 16.0
+    assert parent.heights.shape == (5, 5) and parent.colours.shape == (3, 3, 3)
+    for row in range(3):
+        for col in range(3):
+            assert parent.heights[1 + row, 1 + col] == pytest.approx(0.05 * 16 * col - 0.02 * 16 * row, abs=1e-4)
+    assert (parent.colours == 90).all()
+    assert parent.error == 4.0   # the slope is exact; the floor is half the cell the children's sample count would give
+    parent.level = 2
+    above = lod.coarsen({(0, 0): parent}, 3, 0, 0)
+    assert above.samples == 3 and above.cell == 32.0
+    assert above.error == 8.0   # 64 m over the 4 cells the full count would have: a floor of 8, not 16
+
+
+def test_level_one_is_the_first_to_have_fewer_samples():
+    below = {(ix, iy): slab(5, 2.0, lambda x, z: 0 * x) for ix in range(2) for iy in range(2)}
+    for (ix, iy), t in below.items():
+        t.ix, t.iy = ix, iy
+    parent = lod.coarsen(below, 1, 0, 0)
+    assert lod.COARSE_TERRAIN_LEVEL == 1 and parent.samples == 3 and parent.cell == 8.0 and parent.size == 16.0
+
+
+def test_a_bump_in_the_ground_shows_in_the_error_of_a_coarse_tile(monkeypatch):
+    monkeypatch.setattr(lod, "COARSE_TERRAIN_LEVEL", 2)
+    t = slab(5, 4.0, lambda x, z: 0 * x)
+    t.level = 1
+    t.heights[1 + 1, 1 + 1] = 6.0   # one sample a level-2 tile skips
+    parent = lod.coarsen({(0, 0): t}, 2, 0, 0)
+    assert parent.error >= 6.0
 
 
 def test_a_missing_quadrant_clears_its_bit():
