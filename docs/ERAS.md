@@ -3,6 +3,12 @@
 `"eras"` in `area.json` builds the same place once for each lidar survey, so a game can let the player switch years and see
 what was built or torn down. Without `eras` nothing here runs and the output is byte for byte what it was.
 
+| 2013 survey | 2020 survey |
+|---|---|
+| ![Boulder Junction as the 2013 lidar saw it](images/eras-2013.jpg) | ![The same spot as the 2020 lidar saw it](images/eras-2020.jpg) |
+
+![A building that changed between the surveys, highlighted](images/eras-changes.jpg)
+
 ```json
 {"name": "boulder-junction", "centre_lat": 40.02, "centre_lon": -105.2545, "tile_size_m": 250, "tiles_across": 4, "cell_m": 2,
  "eras": [{"name": "2013", "lidar_survey": "USGS_LPC_CO_SoPlatteRiver_Lot5_2013_LAS_2015"},

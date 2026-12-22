@@ -4,6 +4,10 @@
 `include/streetkit/transit.h` says where every vehicle is at a given local date and time. A game draws the vehicles
 however it likes; the header has no GPU in it.
 
+| The transit centre | Night |
+|---|---|
+| ![Buses at the downtown transit centre with their route names](images/transit-stop.jpg) | ![Lit buses at a stop at night](images/transit-night.jpg) |
+
 ## Build a transit file
 
     python -m streetkit.transit transfort_gtfs.zip area.json old-town.transit
