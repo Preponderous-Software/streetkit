@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import math
 import multiprocessing
-import os
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -25,6 +24,7 @@ from .roof_planes import with_plane_roof
 from .terrain import BARE_ROCK, OSM_ROCK, SCREE, cliff_ring, despike, ground_colours, paint_slopes
 from .trails import TRAIL_HIGHWAYS, trail_style
 from .roads import ASPHALT, CONCRETE, ROAD_WIDTHS, draw_roads, is_detailed_way, marking_style
+from .workers import workers as worker_count
 
 KINDS = {"buildings": 0, "roads": 1, "paths": 2}
 
@@ -178,7 +178,7 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
     # Measuring a roof against the lidar is the slow part of a build, so tiles' buildings are planned in forked
     # workers that share everything parsed so far. A tile's buildings go in the same order either way.
     order = sorted(groups)
-    workers = min(os.cpu_count() or 1, 16) if len(order) > 32 and hasattr(os, "fork") else 1
+    workers = worker_count(len(order))
     if workers > 1:
         with multiprocessing.get_context("fork").Pool(workers) as pool:
             done = list(pool.imap_unordered(_buildings_of, order, chunksize=2))

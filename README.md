@@ -76,7 +76,9 @@ uv run streetkit build          # -> build/tiles
 ```
 
 For a city, add the `city` extra: `uv run --extra city streetkit fetch --area city.json`, then `verify` and `build`
-(to `build/<name>`, with `--resume` after an interruption and `--sample N` to try one tile in N).
+(to `build/<name>`, with `--resume` after an interruption and `--sample N` to try one tile in N). A city build forks
+one worker per CPU, up to 16, and needs about 10 GB at its peak with 5 workers; on a shared or smaller machine set
+`STREETKIT_WORKERS=4` (or fewer) to cap them. `taskset` limits them too.
 
 C++, with CMake 3.24 or newer:
 
