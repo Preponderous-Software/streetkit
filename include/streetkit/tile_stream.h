@@ -15,6 +15,7 @@
 
 #include "atmosphere.h"
 #include "bare_tree.h"
+#include "holiday_lights.h"
 #include "mesh_budget.h"
 #include "night.h"
 #include "night_textures.h"
@@ -116,6 +117,9 @@ public:
         meshCount_ = 0;
         blocked_ = refused_ = false;
         textures_ = NightTextures{};
+        holidayTexture_ = 0;
+        treeTile_.reset();
+        standBigTree();
         if (overview_) showOverview(*overview_);   // nothing survives a lost context, the terrain included
     }
 
@@ -194,7 +198,46 @@ public:
         if (turned)
             for (const auto& entry : tiles_)
                 for (uint32_t id : entry.second.night) moveNight(id);
-        return !textures_.created() || writeNightTextures();
+        return (!holidayTexture_ || writeHolidayTexture(false)) && (!textures_.created() || writeNightTextures());
+    }
+    // Hangs a game's Christmas lights (holiday_lights.h), or takes them down (plan.on false). They are meshes kept with
+    // each tile and lit with the night meshes, so a change uploads the tiles in memory again over the next updates, as a
+    // change of ground does. A tile with no room for them in Strata's mesh limit goes without.
+    void setHoliday(const HolidayPlan& plan) {
+        if (plan == holiday_) return;
+        holiday_ = plan;
+        ++holidayVersion_;
+        for (const auto& entry : tiles_) stale_.insert(entry.first);
+        standBigTree();
+    }
+    const HolidayPlan& holiday() const { return holiday_; }
+    // Every frame while the lights are up: the twinkle, a small texture upload ten times a second after dark.
+    bool tickHoliday(float dt, bool twinkle = true) {
+        holidaySeconds_ += dt;
+        if (!holiday_.on || !holidayTexture_ || nightStep_ == 0) return true;
+        if (twinkle == twinkling_ && (!twinkle || holidaySeconds_ - holidayDrawn_ < 0.1f)) return true;
+        twinkling_ = twinkle;
+        return writeHolidayTexture(false);
+    }
+    // The warm light the big tree throws around it, after dark, for the game to add to its point lights.
+    bool holidayLight(StrataPointLight& out) const {
+        if (!holiday_.on || !holiday_.bigTree || !treeTile_ || nightStep_ == 0) return false;
+        const float x = static_cast<float>(holiday_.treeEast - east(0)), z = static_cast<float>(north(0) - holiday_.treeNorth);
+        out = StrataPointLight{};
+        out.position[0] = x + 4.5f;
+        out.position[1] = groundAt(x, z) + 6.0f;
+        out.position[2] = z - 4.5f;
+        out.range = 24;
+        out.color[0] = 1.0f;
+        out.color[1] = 0.70f;
+        out.color[2] = 0.45f;
+        out.intensity = 0.9f * static_cast<float>(nightStep_) / kNightSteps;
+        return true;
+    }
+    size_t holidayBulbs() const {
+        size_t n = 0;
+        for (const auto& entry : tiles_) n += entry.second.bulbs;
+        return n;
     }
     int meshes() const { return meshCount_; }
     int tileMeshes(TileKey k) const { const auto t = tiles_.find(k); return t == tiles_.end() ? 0 : static_cast<int>(t->second.ids.size()); }
@@ -228,6 +271,8 @@ private:
         Tile tile;
         std::vector<uint32_t> ids, night;  // every mesh, and those that are only for the dark
         size_t treeBegin = 0, treeCount = 0;   // its range of Stream::trees_
+        size_t bulbs = 0;
+        bool bigTree = false;
     };
 
     // Strata says so when its meshes are all used (the host may have some the stream does not count).
@@ -308,6 +353,10 @@ private:
             const float x = static_cast<float>(lamp.east - east(0)), z = static_cast<float>(north(0) - lamp.north);
             if (keyAt(x, z) == k && !solids_.inside(x, z)) addPool(pools, x, z, ground);
         }
+        if (holiday_.on && holiday_.bigTree) {   // the big tree's own pool of light
+            const float x = static_cast<float>(holiday_.treeEast - east(0)), z = static_cast<float>(north(0) - holiday_.treeNorth);
+            if (keyAt(x, z) == k) addPool(pools, x, z, ground);
+        }
         return addGlow(pools, textures_.pool, l);
     }
 
@@ -317,7 +366,7 @@ private:
         TileKey key;
         Loaded l;
         float ox = 0, oz = 0;
-        enum Stage { Terrain, TerrainUpload, Meshes, Solids, Windows, Pools, Finish } stage = Terrain;
+        enum Stage { Terrain, TerrainUpload, Meshes, Solids, Windows, Pools, Holiday, Finish } stage = Terrain;
         size_t next = 0;
         bool night = false;
         TerrainData terrain;   // between its two steps
@@ -325,8 +374,84 @@ private:
         size_t band = 0;       // the band in progress
         size_t tri = 0;        // the next triangle of a big building mesh sent in pieces
         GroundLook look;       // the paint it is uploaded with
+        uint32_t holidayVersion = 0;   // and the lights
         bool repaint = false;  // a tile already in memory, being uploaded again: its solids and the old meshes stay until it is in
     };
+
+    bool writeHolidayTexture(bool create) {
+        holidaySheet(static_cast<float>(nightStep_) / kNightSteps, holidaySeconds_, twinkling_, sheet_);
+        holidayDrawn_ = holidaySeconds_;
+        if (create)
+            return check(strata_create_texture_rgba8(engine_, kGlowWidth, kGlowCell, sheet_.data(), STRATA_TEXTURE_CLAMP_U | STRATA_TEXTURE_CLAMP_V, &holidayTexture_), "holiday texture");
+        return check(strata_update_texture_rgba8(engine_, holidayTexture_, 0, 0, kGlowWidth, kGlowCell, sheet_.data()), "holiday texture");
+    }
+
+    // A tile's Christmas lights, while its buildings and trees are still in memory: the big tree (a mesh of its own, seen
+    // by day too) and one mesh of bulbs for the eaves, the street trees and it.
+    bool addHoliday(Pending& p) {
+        if (!holiday_.on) return true;
+        const float cx = static_cast<float>(holiday_.east - east(0)), cz = static_cast<float>(north(0) - holiday_.north);
+        const float tx = static_cast<float>(holiday_.treeEast - east(0)), tz = static_cast<float>(north(0) - holiday_.treeNorth);
+        const bool treeHere = holiday_.bigTree && keyAt(tx, tz) == p.key;
+        auto room = [&](int meshes) { return meshCount_ + meshes + meshesToCome() + config_.reservedMeshes <= STRATA_MAX_MESHES; };
+        HolidayMesh bulbs;
+        if (treeHere && room(2)) {
+            const float ground = p.l.tile.heightAt(std::clamp(tx - p.ox, 0.0f, m_.tileSize), std::clamp(tz - p.oz, 0.0f, m_.tileSize));
+            const SolidMesh fir = bigTreeSolid(tx, ground, tz, holiday_.treeHeight);
+            StrataMesh mesh{};
+            mesh.positions = fir.positions.data();
+            mesh.normals = fir.normals.data();
+            mesh.colors = fir.colors.data();
+            mesh.indices = fir.indices.data();
+            mesh.vertex_count = static_cast<int32_t>(fir.positions.size() / 3);
+            mesh.index_count = static_cast<int32_t>(fir.indices.size());
+            if (!add(mesh, p.l)) return false;
+            p.l.bigTree = true;
+            bigTreeLights(tx, ground, tz, holiday_.treeHeight, bulbs);
+        }
+        // The eaves first, then the trees nearest the middle first, so that a full mesh loses only the outermost trees.
+        auto inside = [&](float x, float z) { return solids_.inside(x, z); };
+        for (const TileMesh& m : p.l.tile.meshes)
+            if (m.kind == kMeshBuildings) eaveLights(m, p.ox, p.oz, cx, cz, holiday_.eaveRadius, inside, bulbs);
+        std::vector<std::pair<float, size_t>> near;
+        for (size_t i = 0; i < p.l.tile.trees.size(); ++i) {
+            const float x = p.l.tile.trees[i].x + p.ox, z = p.l.tile.trees[i].z + p.oz, d = std::hypot(x - cx, z - cz);
+            if (d <= holiday_.treeRadius && !underBigTree(x, z)) near.push_back({d, i});
+        }
+        std::sort(near.begin(), near.end());
+        for (const auto& n : near) {
+            const Tree& t = p.l.tile.trees[n.second];
+            treeLights(t, t.x + p.ox, t.z + p.oz, kTrunkRadius, bulbs);
+        }
+        if (bulbs.glow.empty() || !room(1)) return true;
+        if (!holidayTexture_ && !writeHolidayTexture(true)) return false;
+        p.l.bulbs = bulbs.bulbs;
+        return addGlow(bulbs.glow, holidayTexture_, p.l);
+    }
+
+    // The big tree is as solid as a building: an eight-sided outline under its boughs, under a key no tile has.
+    void standBigTree() {
+        constexpr TileKey kBigTreeKey{-2147483647, -2147483647};
+        solids_.remove(kBigTreeKey);
+        if (!holiday_.on || !holiday_.bigTree) return;
+        const float x = static_cast<float>(holiday_.treeEast - east(0)), z = static_cast<float>(north(0) - holiday_.treeNorth);
+        Tile tree;
+        tree.key = kBigTreeKey;
+        Footprint f;
+        for (int i = 0; i < 8; ++i) {
+            const float angle = 6.2831853f * static_cast<float>(i) / 8, r = holiday_.treeHeight * kBigTreeSpread * 0.9f;
+            f.xz.insert(f.xz.end(), {std::cos(angle) * r, std::sin(angle) * r});
+        }
+        tree.footprints.push_back(std::move(f));
+        solids_.add(tree, x, z);
+    }
+
+    // No street tree stands inside the big one.
+    bool underBigTree(float x, float z) const {
+        if (!holiday_.on || !holiday_.bigTree) return false;
+        return std::hypot(x - static_cast<float>(holiday_.treeEast - east(0)), z - static_cast<float>(north(0) - holiday_.treeNorth)) <
+               holiday_.treeHeight * kBigTreeSpread + 0.6f;
+    }
 
     // The terrain in Strata's layout, a band of rows at a time (terrain_mesh.h): building a band and handing it over
     // are separate steps, each a few milliseconds.
@@ -408,7 +533,7 @@ private:
             spent = &times_.solids;
             if (!p.repaint) solids_.add(p.l.tile, p.ox, p.oz);
             p.night = p.repaint || nightFits();   // room for its night meshes was made when it began
-            p.stage = p.night ? Pending::Windows : Pending::Finish;
+            p.stage = p.night ? Pending::Windows : Pending::Holiday;
             if (p.night && !textures_.created()) ok = writeNightTextures();
             break;
         case Pending::Windows: {
@@ -424,6 +549,12 @@ private:
         case Pending::Pools:
             spent = &times_.night;
             ok = addPools(p.l, p.key, p.ox, p.oz);
+            p.stage = Pending::Holiday;
+            break;
+        case Pending::Holiday:
+            spent = &times_.night;
+            p.holidayVersion = holidayVersion_;
+            ok = addHoliday(p);
             p.stage = Pending::Finish;
             break;
         case Pending::Finish:
@@ -445,8 +576,10 @@ private:
         const auto old = tiles_.find(k);
         if (old != tiles_.end()) retire(old->second);
         Loaded& in = tiles_[k] = std::move(p.l);
-        if (p.look != look_) stale_.insert(k);   // the look changed while it was on its way
+        if (p.look != look_ || p.holidayVersion != holidayVersion_) stale_.insert(k);   // changed while it was on its way
         else stale_.erase(k);
+        if (in.bigTree) treeTile_ = k;
+        else if (treeTile_ && *treeTile_ == k) treeTile_.reset();
         addTrees(k, in);
     }
 
@@ -534,6 +667,7 @@ private:
         solids_.remove(k);
         removeTrees(t->second);
         tiles_.erase(t);
+        if (treeTile_ && *treeTile_ == k) treeTile_.reset();
         stale_.erase(k);
         ++unloads_;
         blocked_ = false;   // there is room again
@@ -571,8 +705,7 @@ private:
                 dressed_.push_back(item);
                 continue;
             }
-            const uint32_t tree = mixHash(mixHash(2166136261u, static_cast<uint32_t>(std::lround(item.position[0] * 4.0f))),
-                                          static_cast<uint32_t>(std::lround(item.position[2] * 4.0f)));
+            const uint32_t tree = treeNumber(item.position[0], item.position[2]);
             const TreeLook look = treeLook(conditions_->day, tree, item.color);
             if (look.bare) {   // the trunk stays in the list; the crown is branches, drawn as lines
                 const float dx = item.position[0] - nearX_, dz = item.position[2] - nearZ_;
@@ -595,6 +728,7 @@ private:
         l.treeBegin = trees_.size();
         trees_.reserve(trees_.size() + l.tile.trees.size() * 2);
         for (const Tree& t : l.tile.trees) {
+            if (underBigTree(t.x + ox, t.z + oz)) continue;
             appendTreeItems(t, ox, oz, trees_);
         }
         l.treeCount = trees_.size() - l.treeBegin;
@@ -625,6 +759,13 @@ private:
     std::set<TileKey> stale_;   // loaded tiles painted for an older look
     std::vector<Lamp> lamps_;
     NightTextures textures_;
+    uint32_t holidayTexture_ = 0;
+    HolidayPlan holiday_;
+    uint32_t holidayVersion_ = 0;
+    std::optional<TileKey> treeTile_;   // the loaded tile the big tree stands on
+    float holidaySeconds_ = 0, holidayDrawn_ = 0;
+    bool twinkling_ = false;
+    std::vector<uint8_t> sheet_;
     const Overview* overview_ = nullptr;
     int nightStep_ = 0;
     int viewBands_ = 1, viewTiles_ = 1;   // the plan for the view (see planView)
