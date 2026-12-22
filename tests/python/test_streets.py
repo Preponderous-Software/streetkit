@@ -39,3 +39,24 @@ def test_a_place_line_survives_the_manifest(tmp_path):
     path = tmp_path / "manifest.txt"
     write_manifest(path, area, 1500, {(1, 2): (3, "abc")}, ["place 1.0 2.0 Old Town Square|A sentence."])
     assert read_manifest(path)["place"] == "1.0 2.0 Old Town Square|A sentence."
+
+
+def test_nearby_finds_what_a_scan_of_every_line_finds():
+    import numpy as np
+    from streetkit.core.streets import _Nearby
+
+    rng = np.random.default_rng(7)
+    lines = [rng.uniform(0, 1000, size=(int(rng.integers(2, 6)), 2)) for _ in range(300)]
+    index = _Nearby(lines)
+    for _ in range(50):
+        centre = rng.uniform(-50, 1050, size=2)
+        for reach in (60, 80):
+            scan = [l for l in lines if np.abs(l - centre).max(axis=1).min() < reach]
+            assert [id(l) for l in index.near(centre, reach)] == [id(l) for l in scan]
+
+
+def test_nearby_of_nothing_finds_nothing():
+    import numpy as np
+    from streetkit.core.streets import _Nearby
+
+    assert _Nearby([]).near(np.array([0.0, 0.0]), 80) == []
