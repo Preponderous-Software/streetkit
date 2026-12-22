@@ -172,6 +172,18 @@ static void testViewSettings() {
     readSettingValues(formatViewSettings(saved), [&](const std::string& n, float v) { applyViewSetting(back, n, v); });
     CHECK(back.flySpeed == 33 && back.walkSpeed == 2.5f && back.viewRadius == 900 && back.fov == 85 && !back.panel && back.invertLook && back.uiScale == 1.25f);
     CHECK(std::fabs(back.sensitivity - 0.2f) < 1e-6f);
+    // The weather and season choices are kept, held to the choices there are, and an older file with neither means Auto.
+    saved.weather = 3, saved.season = 4;
+    readSettingValues(formatViewSettings(saved), [&](const std::string& n, float v) { applyViewSetting(back, n, v); });
+    CHECK(back.weather == 3 && back.season == 4);
+    readSettingValues("weather 99\nseason -2\n", [&](const std::string& n, float v) { applyViewSetting(back, n, v); });
+    CHECK(back.weather == streetkit::kWeatherChoices - 1 && back.season == 0);
+    CHECK(ViewSettings().weather == 0 && ViewSettings().season == 0);
+    auto weatherNamed = [](const char* text) {
+        return choiceNamed(text, streetkit::kWeatherChoices, [](int c) { return streetkit::weatherName(static_cast<streetkit::WeatherChoice>(c)); });
+    };
+    CHECK(weatherNamed("snow") == 4 && weatherNamed("AUTO") == 0 && weatherNamed("Fog") == 5 && weatherNamed("sno") == -1 && weatherNamed("snowy") == -1 && weatherNamed(nullptr) == -1);
+    CHECK(stepChoice(5, 1, 6) == 0 && stepChoice(0, -1, 6) == 5 && stepChoice(2, 13, 6) == 3 && stepChoice(0, -7, 5) == 3);
 
     CHECK(stepSpeed(20, 1, 5, 800) == 25 && stepSpeed(20, -1, 5, 800) == 16 && stepSpeed(700, 10, 5, 800) == 800 && stepSpeed(6, -9, 5, 800) == 5);
     CHECK(stepViewRadius(700, 1) == 800 && stepViewRadius(730, -1) == 600 && stepViewRadius(1500, 3) == kMaxViewRadius && stepViewRadius(200, -3) == kMinViewRadius);

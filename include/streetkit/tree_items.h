@@ -23,6 +23,11 @@ constexpr float kJuniperHeight = 6.0f;   // a conifer lower than this is a junip
 constexpr int kJuniperLumps = 4;
 constexpr float kJuniperSage[3] = {0.34f, 0.40f, 0.30f};   // the dusty grey-green of juniper foliage
 
+// Marks the items of a conifer, which keeps its needles whatever the season (weather.h). Strata's primitives are opaque and
+// carry the alpha without using it, and it clamps to 1 on the way out.
+constexpr float kEvergreenAlpha = 1.001f;
+inline bool isEvergreen(const StrataRenderItem& item) { return item.color[3] == kEvergreenAlpha; }
+
 // A steady 0..1 number for a place, so a forest's trees differ from one another and a tile reloads the same.
 inline float treeHash(float x, float z) {
     uint32_t h = static_cast<uint32_t>(std::lround(x * 8.0f)) * 73856093u ^ static_cast<uint32_t>(std::lround(z * 8.0f)) * 19349663u;
@@ -52,7 +57,7 @@ inline void appendTreeItems(const Tree& t, float offsetX, float offsetZ, std::ve
             const float light = tone * (0.84f + 0.16f * k);                  // shaded low, lit on top
             out.push_back({STRATA_PRIMITIVE_SPHERE, {x + off * std::cos(a), t.y + centre, z + off * std::sin(a)}, {lumpW, lumpH, lumpW},
                            {std::min((0.5f * t.r + 0.5f * kJuniperSage[0]) * light, 1.0f), std::min((0.5f * t.g + 0.5f * kJuniperSage[1]) * light, 1.0f),
-                            std::min((0.5f * t.b + 0.5f * kJuniperSage[2]) * light, 1.0f), 1}});   // half sage: grey-green
+                            std::min((0.5f * t.b + 0.5f * kJuniperSage[2]) * light, 1.0f), kEvergreenAlpha}});   // half sage: grey-green
         }
         return;
     }
@@ -66,7 +71,7 @@ inline void appendTreeItems(const Tree& t, float offsetX, float offsetZ, std::ve
         const float width = t.crownRadius() * 2 * std::max(1.0f - up * 0.92f, 0.12f);
         const float light = tone * (0.82f + 0.3f * up);                       // shaded below, lit above
         out.push_back({STRATA_PRIMITIVE_SPHERE, {x, t.y + base + span * up, z}, {width, bough * 2.1f, width},
-                       {std::min(t.r * light, 1.0f), std::min(t.g * light, 1.0f), std::min(t.b * light, 1.0f), 1}});
+                       {std::min(t.r * light, 1.0f), std::min(t.g * light, 1.0f), std::min(t.b * light, 1.0f), kEvergreenAlpha}});
     }
 }
 

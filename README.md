@@ -44,7 +44,11 @@ Collins.
   self-contained, with a manifest listing every tile by size and hash. The format is documented at the top of
   `streetkit/adapters/streetkit_tiles.py` and read by `src/tile.cpp`.
 - **C++.** `include/streetkit/`: the tile and manifest reader, which tiles to stream, a walker that walks, jumps, flies
-  and rides a bike, and views for street signs, named places, night lights and the bike's handlebars.
+  and rides a bike, and views for street signs, named places, night lights, the bike's handlebars and the weather.
+- **Seasons and weather.** `weather.h`, `atmosphere.h`, `weather_view.h`: from the date (or a chosen season) the trees turn
+  and drop their leaves and the grass dries; a weather (clear, overcast, rain, snow, fog, by the date's odds or chosen)
+  whitens ground and roofs, dims the sun, brings the haze in, and drops rain or snow around the viewer. No weather
+  service is asked; the same date has the same sky. `Stream::setConditions` paints, `WeatherView` draws.
 - **An app layer.** `include/streetkit/app/` (`namespace streetkit::app`): what a game's app shell shares with the next
   one. Scripted input for tests (`script.h`), the controller (`gamepad.h`, `gamepad_sdl.h`), text size and wrapping
   (`ui_metrics.h`), the saved view settings every game has (`view_settings.h`), the tile reader thread

@@ -8,11 +8,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
 
 #include "tile_stream.h"
+#include "weather_view.h"
 
 using namespace streetkit;
 
@@ -391,6 +393,7 @@ void testConifers() {
     items.clear();
     appendTreeItems(conifer, 100, 200, items);
     CHECK(items.size() == 1 + static_cast<size_t>(kConiferBoughs));
+    for (size_t i = 1; i < items.size(); ++i) CHECK(isEvergreen(items[i]));   // needles stay through autumn and winter
     float widest = 0, previous = 1e9f, lowest = 1e9f, topY = 0;
     for (size_t i = 1; i < items.size(); ++i) {
         CHECK(items[i].kind == STRATA_PRIMITIVE_SPHERE && items[i].position[0] == 110 && items[i].position[2] == 220);
@@ -734,6 +737,114 @@ void testPiecesTakeOnlySpare(StrataEngine* e) {
     CHECK(s.tileMeshes({0, 0}) > s.tileMeshes({39, 0}));   // the first tiles, with room to spare, were cut finer
 }
 
+// A new snow cover or grass colour uploads the tiles in memory again, nearest first, and nothing goes missing while it does.
+void testRepaint(StrataEngine* e) {
+    World w(3, 3);
+    Stream s(e, w.manifest, kStart, config(150), w.source());
+    CHECK(s.update(centreX(1), kCentreZ, 10, 0));
+    CHECK(s.tileCount() == 3 && s.repainting() == 0);
+    const int meshes = s.meshes(), reads = w.reads;
+    const std::vector<uint8_t> plain = frame(e);
+    Conditions winter;
+    winter.sky = Sky::Snow;
+    winter.snowCover = 1;
+    winter.day = 20;
+    s.setConditions(winter);
+    CHECK(s.repainting() == 3 && !s.groundLook().plain());
+    s.setConditions(winter);   // the same look again changes nothing
+    CHECK(s.repainting() == 3);
+    int rounds = 0;
+    while (s.repainting() > 0 && rounds++ < 100) {
+        CHECK(s.update(centreX(1), kCentreZ, 1, kOneStep));
+        CHECK(s.tileCount() == 3 && s.walkable(centreX(0), kCentreZ) && s.walkable(centreX(2), kCentreZ));   // never a hole
+        CHECK(s.meshes() >= meshes);   // the old tile's meshes stay until the new one is in
+    }
+    CHECK(s.repainting() == 0 && !s.loading());
+    CHECK(s.meshes() == meshes && w.reads == reads + 3);
+    CHECK(s.solids().inside(centreX(1), kCentreZ) && s.trees().size() == 3 * 2 + 4 * 2 + 5 * 2);
+    CHECK(s.loads() == 6 && s.unloads() == 0);
+    CHECK(frame(e) != plain);   // the ground is white now
+    s.setConditions(Conditions{});   // summer again
+    CHECK(s.repainting() == 3);
+    rounds = 0;
+    while (s.repainting() > 0 && rounds++ < 100) CHECK(s.update(centreX(1), kCentreZ, 1, 0));
+    CHECK(frame(e) == plain);
+}
+
+// Trees are dressed as they are handed out: bare in winter, in leaf in summer, and as the tiles have them with no season set.
+void testSeasonalTrees(StrataEngine* e) {
+    World w(4, 1);
+    Stream s(e, w.manifest, kStart, config(150), w.source());
+    CHECK(s.update(50, 50, 1, 0));
+    const size_t kept = s.trees().size();
+    CHECK(kept == 8 && s.treesNear(50, 50, 500).size() == kept);
+    Conditions c;   // summer
+    s.setConditions(c);
+    const auto& summer = s.treesNear(50, 50, 500);
+    CHECK(summer.size() == kept && summer[1].color[1] == s.trees()[1].color[1] && summer[1].scale[0] == s.trees()[1].scale[0]);
+    c.day = 20;
+    s.setConditions(c);
+    const auto& winter = s.treesNear(50, 50, 500);
+    CHECK(winter.size() == 4);   // the trunks; the crowns are branches
+    for (const StrataRenderItem& item : winter) CHECK(item.kind == STRATA_PRIMITIVE_CYLINDER);
+    CHECK(s.branches().size() == 4 * (1 + kLimbs + kLimbs * kTwigsPerLimb) * 2);   // trees this close have their twigs too
+    for (const StrataWideLineVertex& v : s.branches()) CHECK(v.world_width > 0 && v.color[3] > 0);
+    s.treesNear(50, 50, 500);   // again: the same branches, not more of them
+    CHECK(s.branches().size() == 4 * (1 + kLimbs + kLimbs * kTwigsPerLimb) * 2);
+    s.treesNear(1000, 1000, 5000);   // far from them all, they have limbs and no twigs
+    CHECK(!s.branches().empty() && s.branches().size() % ((1 + kLimbs) * 2) == 0 && s.branches().size() <= 4 * (1 + kLimbs) * 2);   // some are thinned out by distance
+    c.day = 288;
+    s.setConditions(c);
+    const auto& autumn = s.treesNear(50, 50, 500);
+    CHECK(s.branches().empty());
+    CHECK(autumn.size() == kept && autumn[1].color[0] > s.trees()[1].color[0] * 2);   // 0.1 red in summer, gold in October
+}
+// A bare tree's branches leave the trunk's axis and stay inside the crown's reach, the same every time.
+void testBareTree(StrataEngine*) {
+    const float centre[3] = {10, 8, -4}, wood[3] = {0.2f, 0.15f, 0.1f};
+    std::vector<StrataWideLineVertex> a, b, fine;
+    bareTreeLines(centre, 3, 6, 4242, false, wood, a);
+    bareTreeLines(centre, 3, 6, 4242, false, wood, b);
+    bareTreeLines(centre, 3, 6, 4242, true, wood, fine);
+    CHECK(a.size() == (1 + kLimbs) * 2 && fine.size() == (1 + kLimbs + kLimbs * kTwigsPerLimb) * 2);
+    CHECK(a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof a[0]) == 0);
+    for (size_t i = 0; i < a.size(); i += 2) {   // each segment's first end is on the trunk's axis (the leader's start, or up the leader)
+        const float dx = a[i].position[0] - centre[0], dz = a[i].position[2] - centre[2];
+        CHECK(std::hypot(dx, dz) < 1.0f && a[i].position[1] >= centre[1] - 6 * 0.4f - 1e-3f);
+    }
+    for (const StrataWideLineVertex& v : fine) CHECK(std::hypot(v.position[0] - centre[0], v.position[2] - centre[2]) < 3 * 2 && v.position[1] < centre[1] + 6 * 2.0f);
+    std::vector<StrataWideLineVertex> other;
+    bareTreeLines(centre, 3, 6, 4243, false, wood, other);
+    CHECK(std::memcmp(a.data(), other.data(), a.size() * sizeof a[0]) != 0);   // no two trees alike
+}
+
+// The weather's view: the veil, rain as lines, snow as points, haze that thins with height, and an easy change of weather.
+void testWeatherView(StrataEngine* e) {
+    WeatherView v;
+    CHECK(v.create(e));
+    const float eye[3] = {50, 2, 50}, high[3] = {50, 300, 50};
+    v.aim(Sky::Clear, 60, 1600, 2);
+    v.update(0.016f, eye);
+    CHECK(v.lines().empty() && v.points().empty() && v.atmosphere().farPlane == 1600 && v.atmosphere().veil[3] == 0);
+    v.aim(Sky::Rain, 60, 1600, 2);
+    for (int i = 0; i < 1000; ++i) v.update(0.016f, eye);   // a weather takes two seconds to come on; this is sixteen
+    CHECK(v.lines().size() > static_cast<size_t>(kRainDrops) * 2 * 9 / 10 && v.points().empty() && v.atmosphere().farPlane < 1000 && v.atmosphere().veil[3] > 0.8f);
+    v.aim(Sky::Snow, 60, 1600, 2);
+    for (int i = 0; i < 1000; ++i) v.update(0.016f, eye);
+    CHECK(v.lines().empty() && v.points().size() > static_cast<size_t>(kSnowFlakes) * 9 / 10);
+    v.aim(Sky::Fog, 60, 1600, 2);
+    for (int i = 0; i < 1000; ++i) v.update(0.016f, eye);
+    const float fogNear = v.atmosphere().farPlane;
+    CHECK(fogNear < 200 && v.lines().empty() && v.points().empty());
+    v.aim(Sky::Fog, 60, 1600, 200);   // the same fog seen from 200 m up
+    for (int i = 0; i < 1000; ++i) v.update(0.016f, high);
+    CHECK(v.atmosphere().farPlane > 590 && v.atmosphere().farPlane < 610);
+    v.aim(Sky::Clear, 60, 1600, 200);   // and it does not pass the game's own view
+    for (int i = 0; i < 1000; ++i) v.update(0.016f, high);
+    CHECK(v.atmosphere().farPlane > 1590);
+    CHECK(v.restart(e));   // after a lost GPU
+}
+
 }  // namespace
 
 int main() {
@@ -768,6 +879,10 @@ int main() {
     group(testPendingAndFailed);
     group(testRestart);
     group(testWideViewFits);
+    group(testRepaint);
+    group(testSeasonalTrees);
+    group(testWeatherView);
+    group(testBareTree);
     group(testNightFitsToo);
     group(testShortViewKeepsItsBands);
     group(testBandsStayPut);
