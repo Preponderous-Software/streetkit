@@ -17,6 +17,7 @@
 #include "directory_http_transport.h"
 #include "http_tile_source.h"
 #include "set_loading.h"
+#include "eras.h"
 #include "stream_v2.h"
 
 using namespace streetkit;
@@ -91,7 +92,7 @@ std::set<v2::TileId> levelZeroTiles(v2::TileSource& source, const v2::RootManife
 struct Flight {
     StrataEngine* engine;
     StreamV2& stream;
-    const v2::RootManifest& root;
+    v2::RootManifest root;
     const std::set<v2::TileId>& ground;   // level 0 tiles of the set
     TileKey origin;
     double startEast, startNorth;
@@ -419,6 +420,25 @@ int main(int argc, char** argv) {
     flight.settle(startHeight);
     CHECK(stream.waiting() == 0);
     CHECK(stream.drawn().size() < 40);
+
+    // A set with eras: switching to each in turn shows that era's tiles at the same place, from the top tile down.
+    std::vector<std::string> eras;
+    if (v2::fetchEras(source, eras) == v2::Fetch::Ready) {
+        std::vector<v2::RootManifest> roots(eras.size());
+        for (size_t i = 0; i < eras.size(); ++i) {
+            for (int tries = 0; v2::fetchEraRoot(source, eras[i], roots[i], &error) == v2::Fetch::Pending && tries < 100; ++tries) {}
+            CHECK(roots[i].levels == root.levels);
+        }
+        for (size_t i = 0; i < eras.size(); ++i) {
+            stream.switchEra(roots[i]);
+            CHECK(stream.tileCount() == 0 && stream.meshes() == 0);   // nothing of the other era stays
+            flight.root = roots[i];
+            flight.topLoaded = false;
+            flight.settle(2.0f);
+            CHECK(stream.waiting() == 0 && stream.resident(roots[i].root));
+            CHECK(stream.levelAt(x, z) == 0);
+        }
+    }
 
     std::printf("stream_v2: %d frames, %zu bytes fetched on the way down (%zu in all), peak %d meshes, up to %d tiles drawn, %d subtree manifests, "
                 "%d requests served\n", flight.frames, downBytes, stream.bytesFetched(), downMeshes, flight.peakDrawn, stream.subtreesLoaded(),

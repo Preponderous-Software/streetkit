@@ -154,8 +154,8 @@ class ContentStore:
     def put_manifest(self, text: str) -> str:
         return self._put("m", ".manifest", text.encode())[0]
 
-    def write_root(self, text: str) -> None:
-        (self.out / ROOT_MANIFEST).write_text(text)
+    def write_root(self, text: str, name: str = ROOT_MANIFEST) -> None:
+        (self.out / name).write_text(text)
 
 
 class StreetkitTilesV2:

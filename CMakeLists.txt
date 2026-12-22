@@ -128,6 +128,12 @@ if(STREETKIT_BUILD_STREAM_TESTS AND STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   add_test(NAME transit_view COMMAND test_transit_view)
   set_tests_properties(transit_view PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
+  add_executable(test_eras tests/cpp/test_eras.cpp)   # the change columns are Strata render items
+  target_link_libraries(test_eras PRIVATE streetkit strata::static)
+  add_test(NAME eras COMMAND test_eras ${CMAKE_CURRENT_BINARY_DIR}/fixture_eras_v2)
+  add_test(NAME stream_v2_eras COMMAND test_stream_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_eras_v2 100)
+  set_tests_properties(stream_v2_eras PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
   add_test(NAME stream COMMAND test_stream)
   set_tests_properties(stream PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")

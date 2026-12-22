@@ -63,7 +63,7 @@ Examples: Dutch AHN lidar is a second `PointCloudSource` that writes the same nD
 cover the area's centre newest first and takes the first with points over the area (a survey's outline can cover ground it
 never flew), and says which it used. `cli.py` holds the two registries. Every elevation fetcher
 writes a GeoTIFF in the area's CRS and cell size, so the reader and the build are the same for all of them. Cities
-(`boundary_relation`) are USGS-only for now. `"terrain": "mountain"` switches on the mountain rendering of [MOUNTAINS.md](MOUNTAINS.md). `"osm_block_m"` narrows the OSM API calls for dense towns (default 1000).
+(`boundary_relation`) are USGS-only for now. `"terrain": "mountain"` switches on the mountain rendering of [MOUNTAINS.md](MOUNTAINS.md). `"eras"` builds the area once per lidar survey and writes the changes between them ([ERAS.md](ERAS.md)). `"osm_block_m"` narrows the OSM API calls for dense towns (default 1000).
 [BENCHMARK.md](BENCHMARK.md) measures a Dutch world against 3DBAG.
 
 ## Old import paths

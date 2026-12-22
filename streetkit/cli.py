@@ -25,6 +25,7 @@ from pathlib import Path
 from . import sources
 from .adapters.ahn_elevation import AhnDem
 from .adapters.ahn_lidar import AhnLidar
+from .adapters.era_files import CHANGES_FILE, ERAS_FILE, write_changes, write_eras
 from .adapters.copernicus_dem import CopernicusDem
 from .adapters.naip_imagery import NaipImagery
 from .adapters.ndsm_tiff import read_lidar
@@ -41,6 +42,7 @@ from .build import build_all
 from .core.accuracy import measure
 from .core.area import Area
 from .core.context import load_overrides
+from .core.eras import as_built_then, changes_between, survey_standings
 from .core.lidar import FILE as LIDAR_FILE
 from .core.roof_points import FILE as ROOF_POINTS_FILE, building_rings
 from .core.roofs import FILE as ROOFS_FILE, load as load_roofs, sample_roofs
@@ -141,12 +143,35 @@ def _lidar(args, area, city) -> int:
         sources.write(args.sources, pinned)
         print(f"wrote {len(files)} lidar squares to {args.raw}")
         return 0
+    if area.eras:
+        return _lidar_eras(args, area, lidar)
     survey = json.loads(args.area.read_text()).get("lidar_survey")
     path, source = lidar.fetch(area, args.raw, args.fetched / "lidar", survey)
     sources.record(args.raw, path, source)
     print(f"wrote {path}")
     if area.roofs == "planes":
         _roof_points(args, area, lidar, survey or lidar.find_survey(area.centre_lon, area.centre_lat))
+    return 0
+
+
+def _era_raw(args, era) -> Path:
+    return args.raw / "eras" / era.name
+
+
+def _lidar_eras(args, area, lidar) -> int:
+    """One grid per era, each from the survey the era names, under raw/eras/<name>/."""
+    if area.roofs == "planes":
+        raise SystemExit('"eras" and "roofs": "planes" cannot be combined: the roof points come from one survey')
+    if area.lidar != "usgs":
+        raise SystemExit('"eras" are read from USGS surveys: "lidar" must be "usgs"')
+    for era in area.eras:
+        raw = _era_raw(args, era)
+        raw.mkdir(parents=True, exist_ok=True)
+        if not (raw / "SOURCES.json").exists():
+            sources.write(raw / "SOURCES.json", {})
+        path, source = lidar.fetch(area, raw, args.fetched / "lidar", era.survey)
+        sources.record(raw, path, source)
+        print(f"wrote {path}")
     return 0
 
 
@@ -197,6 +222,8 @@ def _build(args, area, city) -> int:
     names = args.raw / "street-names.csv"
     streets = manifest_lines(area, osm, load_names(names)) if names.exists() else []
     streets += place_lines(area, load_places(args.places)) if args.places.exists() else []
+    if area.eras:
+        return _build_eras(args, area, osm, dem, streets)
     grids = sorted(args.raw.glob("lidar-*-*.tif")) if city else [args.raw / LIDAR_FILE]
     grids = [g for g in grids if g.exists()]
     lidar = read_lidar(*grids) if grids else None
@@ -206,6 +233,29 @@ def _build(args, area, city) -> int:
                         overrides=load_overrides(args.places.parent / "building-overrides.csv"), roof_points=roof_points,
                         sample=args.sample, resume=args.resume, quiet=not city)
     print(f"wrote {args.out}: {summary}")
+    return 0
+
+
+def _build_eras(args, area, osm, dem, streets) -> int:
+    """One tile set per era under <out>/eras/<name>/, each with only the buildings its survey saw, and the changes from
+    each era to the next in <out>/changes.txt."""
+    if args.out.exists() and (args.out / "manifest.txt").exists():
+        print(f"note: {args.out} also holds a build without eras; the era sets are in {args.out / 'eras'}")
+    overrides = load_overrides(args.places.parent / "building-overrides.csv")
+    roof_colours = load_roofs(args.raw / ROOFS_FILE)
+    standings = []
+    for era in area.eras:
+        lidar = read_lidar(_era_raw(args, era) / LIDAR_FILE)
+        then = survey_standings(osm, lidar)
+        summary = build_all(area, as_built_then(osm, then), dem, StreetkitTiles(args.out / "eras" / era.name), streets,
+                            lidar=lidar, roof_colours=roof_colours, overrides=overrides, sample=args.sample,
+                            resume=args.resume)
+        print(f"era {era.name}: {summary}")
+        standings.append((era.name, then))
+    changes = [c for before, after in zip(standings, standings[1:]) for c in changes_between(osm, before, after)]
+    write_eras(args.out / ERAS_FILE, [(name, f"eras/{name}") for name, _ in standings])
+    write_changes(args.out / CHANGES_FILE, changes)
+    print(f"wrote {args.out}: {len(area.eras)} eras, {len(changes)} changes")
     return 0
 
 

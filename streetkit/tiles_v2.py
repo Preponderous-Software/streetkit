@@ -7,12 +7,14 @@ the next are in memory at a time. Rebuilding from the same tiles gives the same 
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .adapters.streetkit_tiles_v2 import COMPRESSIONS, ContentStore, encode_tile, read_v1_tiles, world_text
+from .adapters.era_files import CHANGES_FILE, ERAS_FILE, read_eras, write_eras
+from .adapters.streetkit_tiles_v2 import COMPRESSIONS, ROOT_MANIFEST, ContentStore, encode_tile, read_v1_tiles, world_text
 from .core.lod import coarsen, height_range
 from .core.tile_tree import SUBTREE_LEVELS, Entry, Subtrees, children_mask, root_manifest, top_level
 
@@ -37,8 +39,10 @@ def _write(store: ContentStore, tile, report: Report) -> Entry:
     return Entry(tile.level, tile.ix, tile.iy, name, stored, float(tile.error), low, high, tile.children)
 
 
-def convert(v1: Path, out: Path, say=lambda text: None, subtree_levels: int = SUBTREE_LEVELS, compression: str = "none") -> Report:
-    """Writes the pyramid of the v1 tile folder into `out`, its tiles stored as `compression` says."""
+def convert(v1: Path, out: Path, say=lambda text: None, subtree_levels: int = SUBTREE_LEVELS, compression: str = "none",
+            root_name: str = ROOT_MANIFEST) -> Report:
+    """Writes the pyramid of the v1 tile folder into `out`, its tiles stored as `compression` says, under the root manifest
+    `root_name`."""
     start = time.time()
     manifest, level = read_v1_tiles(v1)
     store, report, entries = ContentStore(out, compression), Report(), []
@@ -55,9 +59,25 @@ def convert(v1: Path, out: Path, say=lambda text: None, subtree_levels: int = SU
     subtrees = Subtrees(entries, report.levels, subtree_levels, store.put_manifest)
     top_subtree = subtrees.manifest(top_entry.level, top_entry.ix, top_entry.iy)
     store.write_root(root_manifest(manifest["name"], int(manifest["epsg"]), float(manifest["tile_size"]), float(manifest["datum"]),
-                                   report.levels, subtree_levels, top_entry, top_subtree, compression, store.put_world(world_text(v1))))
+                                   report.levels, subtree_levels, top_entry, top_subtree, compression, store.put_world(world_text(v1))), root_name)
     report.root_hash = top_entry.hash
     return report
+
+
+def convert_eras(v1: Path, out: Path, say=lambda text: None, subtree_levels: int = SUBTREE_LEVELS, compression: str = "none") -> list:
+    """The pyramids of every era of a v1 folder (an eras build, docs/ERAS.md) into one content store, so a tile that is the same in
+    two eras is one file. Each era gets the root manifest manifest2-<era>.txt; the newest is also manifest2.txt, for a
+    client that knows nothing of eras. Returns (era name, its Report)."""
+    eras = read_eras(v1 / ERAS_FILE)
+    reports = []
+    for name, folder in eras:
+        say(f"era {name}")
+        reports.append((name, convert(v1 / folder, out, say, subtree_levels, compression, f"manifest2-{name}.txt")))
+    write_eras(out / ERAS_FILE, [(name, f"manifest2-{name}.txt") for name, _ in eras])
+    shutil.copy(out / f"manifest2-{eras[-1][0]}.txt", out / ROOT_MANIFEST)
+    if (v1 / CHANGES_FILE).exists():
+        shutil.copy(v1 / CHANGES_FILE, out / CHANGES_FILE)
+    return reports
 
 
 def main(argv=None) -> int:
@@ -67,7 +87,12 @@ def main(argv=None) -> int:
     parser.add_argument("--subtree-levels", type=int, default=SUBTREE_LEVELS, help="levels of the quadtree in each subtree manifest")
     parser.add_argument("--compression", choices=COMPRESSIONS, default="none", help="zstd needs the streetkit[zstd] extra")
     args = parser.parse_args(argv)
-    report = convert(args.v1, args.out, lambda text: print(text, flush=True), args.subtree_levels, args.compression)
+    say = lambda text: print(text, flush=True)
+    if (args.v1 / ERAS_FILE).exists():
+        for name, report in convert_eras(args.v1, args.out, say, args.subtree_levels, args.compression):
+            print(f"era {name}: {report.levels} levels, {report.total_bytes} bytes")
+        return 0
+    report = convert(args.v1, args.out, say, args.subtree_levels, args.compression)
     for level in sorted(report.tiles):
         print(f"level {level}: {report.tiles[level]:6d} tiles {report.bytes[level]:12d} bytes")
     print(f"{report.levels} levels, {report.total_bytes} bytes")

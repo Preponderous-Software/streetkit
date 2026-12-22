@@ -17,7 +17,7 @@ public:
     std::filesystem::path pathOf(Blob kind, const std::string& hash) const { return root_ / streetkit::v2::pathOf(kind, hash); }
 
     Fetch request(Blob kind, const std::string& hash, std::vector<char>& bytes, std::string* error = nullptr) override {
-        if (kind != Blob::Root && !isContentHash(hash)) return fail(error, "not a content hash: " + hash);
+        if (!isSafeName(kind, hash)) return fail(error, "not a safe file name: " + hash);
         const std::filesystem::path path = pathOf(kind, hash);
         std::ifstream in(path, std::ios::binary);
         if (!in) return fail(error, "cannot open " + path.string());

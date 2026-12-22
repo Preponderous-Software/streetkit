@@ -11,6 +11,7 @@ from typing import Callable
 import numpy as np
 
 from ..ports.projection import Projection
+from .eras import Era, parse_eras
 from .terrain import GROUNDS, TERRAINS
 
 
@@ -45,6 +46,7 @@ class Area:
     roads: str = ""                       # "detailed" draws lanes, paint, kerbs, crossings, junctions and bridges
     marking_style: str = ""               # "us" or "eu" centre-line paint; empty picks by where the area is
     terrain: str = ""                     # "mountain" turns steep ground and mapped rock to stone (core/terrain.py)
+    eras: tuple[Era, ...] = ()            # the same place by several lidar surveys, one tile set each (docs/ERAS.md)
     ground: str = ""                      # "dry" grows tan foothills grass instead of lawn green (core/terrain.py)
     projection: Projection | None = field(default=None, compare=False, repr=False)   # set by the composition root
 
@@ -62,7 +64,8 @@ class Area:
                    roofs=d.get("roofs", "grid"), osm_block_m=float(d.get("osm_block_m", 1000.0)),
                    elevation=d.get("elevation", "3dep"), lidar=d.get("lidar", "usgs"),
                    roads=d.get("roads", ""), marking_style=d.get("marking_style", ""), terrain=d.get("terrain", ""),
-                   ground=d.get("ground", ""))
+                   ground=d.get("ground", ""),
+                   eras=parse_eras(d["eras"]) if "eras" in d else ())
         if area.roofs not in ROOF_SOURCES:
             raise ValueError(f'"roofs" is one of {ROOF_SOURCES}, not {area.roofs!r}')
         if area.terrain not in TERRAINS:
