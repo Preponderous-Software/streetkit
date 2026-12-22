@@ -28,6 +28,8 @@ The pictures show Oia, Santorini, from the same camera without and with the styl
 
 ![The caldera cliff below Oia](images/cyclades-caldera.jpg)
 
+![Fira from over the caldera: houses on ledges stepping down from the rim](images/cyclades-terraces.jpg)
+
 ## Limits
 
 - The 30 m elevation model smooths the cliff. The ledges put steps back under the mapped houses, but the face between

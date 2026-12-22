@@ -383,6 +383,7 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
             colours[mask] = cyclades.paint_of(rgb, east, north, heights[1:-1, 1:-1] + datum, mask) if island else rgb
         if rock is False:
             if island:
+                cyclades.paint_ground(colours, east, north)
                 cyclades.paint_slopes(colours, heights, east, north, cell, datum)
             else:
                 paint_slopes(colours, heights, east, north, cell)

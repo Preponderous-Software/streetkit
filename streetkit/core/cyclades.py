@@ -22,7 +22,7 @@ WHITE = [(244, 242, 236), (240, 237, 229), (247, 245, 241), (236, 234, 228)]
 ACCENT = [(234, 194, 134), (216, 138, 108), (236, 214, 184), (206, 148, 132),   # ochre, terracotta, cream, rose
           (240, 206, 194), (242, 220, 160), (190, 210, 228)]                       # blush, butter, pale blue
 ACCENT_IN_100 = 15
-ROOFS = [(228, 224, 216), (214, 208, 196), (236, 233, 226), (196, 186, 170)]
+ROOFS = [(236, 233, 226), (228, 223, 212), (242, 240, 234), (212, 200, 180)]
 BLUE = (34, 88, 168)          # doors and shutters
 DOME = (28, 80, 170)
 CROSS = (246, 246, 242)
@@ -30,13 +30,14 @@ SHADOW = (62, 62, 72)         # the opening of a bell wall
 PAVING = (214, 208, 196)      # lanes, steps and footways
 VILLAGE = (214, 207, 192)     # the ground between the houses, mottled with what else lies there
 VILLAGE_PATCHES = [((168, 160, 148), 7.0), ((124, 136, 92), 11.0), ((190, 160, 120), 17.0)]  # stone, gardens, earth
-VILLAGE_REACH_M = 8.0
+VILLAGE_REACH_M = 8.0         # how far paving reaches from a house, give or take the ragged edge
 ROAD = (150, 142, 130)         # pale, dusty tarmac
 SEA = (58, 150, 202)
 SHORE = (92, 80, 70)
 SEA_LEVEL = 0.7               # metres above the geoid: the DEM holds water at 0
 SHORE_TOP = 3.0
 STOREY = 2.9
+PUMICE = (202, 184, 156)      # the pale ash that shows between the grass
 SCRUB = (156, 144, 108)        # what a map calls wood or grass is grey-green scrub here
 ROCK_FROM, ROCK_FULL = 20.0, 34.0   # degrees: a 30 m DEM smooths a cliff, so its rock starts lower than a mountain's
 # Lava, ash and pumice, bottom to top and round again: (metres thick, colour).
@@ -333,6 +334,13 @@ def volcanic_tone(east: np.ndarray, north: np.ndarray, height: np.ndarray) -> np
     return colours * shade[..., None].astype(np.float32)
 
 
+def paint_ground(colours: np.ndarray, east: np.ndarray, north: np.ndarray) -> None:
+    """Open ground on the island, in place: patches of pale pumice and dark scrub over the dry grass."""
+    for rgb, scale, shift in ((PUMICE, 26.0, 900.0), (SCRUB, 11.0, -500.0), (PUMICE, 6.0, 1700.0)):
+        share = np.clip((value_noise(east + shift, north, scale) - 0.55) * 3.5, 0.0, 0.75)[..., None]
+        colours[:] = np.clip(np.rint(colours * (1 - share) + np.array(rgb, np.float32) * share), 0, 255).astype(np.uint8)
+
+
 def paint_slopes(colours: np.ndarray, heights: np.ndarray, east: np.ndarray, north: np.ndarray, cell: float,
                  datum: float) -> None:
     """Turns the colour of steep ground to volcanic rock, in place. `heights` has the border row and is above `datum`."""
@@ -359,15 +367,29 @@ def paint_sea(colours: np.ndarray, above_sea: np.ndarray, east: np.ndarray, nort
 
 
 def paint_village(colours: np.ndarray, east: np.ndarray, north: np.ndarray, rings: list) -> None:
-    """Stone underfoot within a few metres of the buildings, in place."""
+    """Stone underfoot around the buildings, in place, with a ragged edge so a village does not end in squares."""
+    reach = VILLAGE_REACH_M * (0.35 + 1.1 * value_noise(east, north, 6.0))
+    paved = np.zeros(east.shape, bool)
     for ring in rings:
-        lo, hi = ring.min(axis=0) - VILLAGE_REACH_M, ring.max(axis=0) + VILLAGE_REACH_M
+        lo, hi = ring.min(axis=0) - 1.5 * VILLAGE_REACH_M, ring.max(axis=0) + 1.5 * VILLAGE_REACH_M
         cols = np.nonzero((east[0] >= lo[0]) & (east[0] <= hi[0]))[0]
         rows = np.nonzero((north[:, 0] >= lo[1]) & (north[:, 0] <= hi[1]))[0]
         if not len(cols) or not len(rows):
             continue
         window = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
-        colours[window] = village_tone(east[window], north[window])
+        e, n = east[window], north[window]
+        paved[window] |= points_in_ring(e, n, ring) | (distance_to_ring(e, n, ring) <= reach[window])
+    colours[paved] = village_tone(east[paved], north[paved])
+
+
+def distance_to_ring(east: np.ndarray, north: np.ndarray, ring: np.ndarray) -> np.ndarray:
+    """Metres from each point to the nearest wall of a footprint."""
+    best = np.full(east.shape, np.inf)
+    for a, b in zip(ring, np.roll(ring, -1, axis=0)):
+        d = b - a
+        t = np.clip(((east - a[0]) * d[0] + (north - a[1]) * d[1]) / max(float(d @ d), 1e-9), 0.0, 1.0)
+        best = np.minimum(best, np.hypot(east - a[0] - t * d[0], north - a[1] - t * d[1]))
+    return best
 
 
 def village_tone(east: np.ndarray, north: np.ndarray) -> np.ndarray:

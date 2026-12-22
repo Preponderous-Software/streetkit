@@ -7,9 +7,9 @@ import numpy as np
 
 from .mesh import ribbon_stations
 
-LANE = (228, 224, 214)
+LANE = (192, 184, 169)
 KERB = (158, 150, 138)
-TREAD = (222, 217, 206)
+TREAD = (196, 188, 173)
 RISER = (172, 164, 152)
 KERB_WIDTH = 0.22
 STEEP = 0.2                   # rise over run past which a footway is drawn as stairs

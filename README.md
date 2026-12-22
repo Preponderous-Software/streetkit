@@ -44,8 +44,9 @@ OpenStreetMap, USGS elevation and USGS lidar._
   (docs/MOUNTAINS.md). Trails become dirt lines by kind and `sac_scale`, and trees default to conifers. Without it,
   nothing changes.
 - **A Cycladic island.** With `"style": "cyclades"`, buildings are whitewashed blocks with flat or barrel-vaulted roofs
-  and small blue doors and windows, churches carry blue domes and bell gables, ground at sea level is sea, and a steep
-  face is banded volcanic rock. It needs no lidar: use `"elevation": "copernicus"`, `"terrain": "mountain"` and
+  and small blue doors and windows, houses on a slope step down it on whitewashed ledges, churches carry blue domes and
+  bell gables, windmills get their sails, lanes are paved, ground at sea level is sea, and a steep face is banded
+  volcanic rock. It needs no lidar: use `"elevation": "copernicus"`, `"terrain": "mountain"` and
   `"ground": "dry"`. Without it, nothing changes (docs/CYCLADES.md).
 - **Eras.** With `"eras"` (a name and a lidar survey each), the area is built once per survey, with the buildings and
   heights that survey saw, and a list of what was built, torn down or changed between them; the C++ switches eras and
