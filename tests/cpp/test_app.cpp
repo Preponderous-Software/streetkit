@@ -7,6 +7,7 @@
 
 #include "streetkit/app/gamepad.h"
 #include "streetkit/app/load_pacer.h"
+#include "streetkit/app/mountain_time.h"
 #include "streetkit/app/script.h"
 #include "streetkit/app/ui_metrics.h"
 #include "streetkit/app/view_settings.h"
@@ -180,12 +181,31 @@ static void testViewSettings() {
     CHECK(std::string(compass(0)) == "N" && std::string(compass(90)) == "E" && std::string(compass(225)) == "SW" && std::string(compass(359)) == "N");
 }
 
+// The Colorado date: standard time in winter, daylight time from the second Sunday of March to the first of November.
+void testMountainTime() {
+    auto at = [](int date, int hour, int minute = 0) { return streetkit::Transit::daysFromDate(date) * 86400 + hour * 3600 + minute * 60; };
+    CHECK(mountainDate(at(20261221, 12)) == 20261221);   // noon UTC is 05:00 MST
+    CHECK(mountainDate(at(20261221, 6, 59)) == 20261220);  // 23:59 the day before
+    CHECK(mountainDate(at(20261221, 7)) == 20261221);    // midnight MST
+    CHECK(mountainDate(at(20260701, 5, 59)) == 20260630);  // 23:59 MDT
+    CHECK(mountainDate(at(20260701, 6)) == 20260701);
+    // 2026: daylight time begins Sunday 8 March at 09:00 UTC and ends Sunday 1 November at 08:00 UTC.
+    CHECK(!mountainDaylightTime(at(20260308, 8, 59)) && mountainDaylightTime(at(20260308, 9)));
+    CHECK(mountainDaylightTime(at(20261101, 7, 59)) && !mountainDaylightTime(at(20261101, 8)));
+    // 2027: the second Sunday of March is the 14th; the first of November is a Monday, so the first Sunday is the 7th.
+    CHECK(!mountainDaylightTime(at(20270314, 8, 59)) && mountainDaylightTime(at(20270314, 9)));
+    CHECK(mountainDaylightTime(at(20271107, 7, 59)) && !mountainDaylightTime(at(20271107, 8)));
+    CHECK(mountainOffset(at(20261221, 12)) == -7 * 3600 && mountainOffset(at(20260701, 12)) == -6 * 3600);
+    CHECK(mountainDate(0) == 19691231);  // before the epoch's own day in Colorado
+}
+
 int main() {
     testScript();
     testGamepad();
     testUiMetrics();
     testLoadPacer();
     testViewSettings();
+    testMountainTime();
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::puts("test_app: all checks passed");
     return failures ? 1 : 0;

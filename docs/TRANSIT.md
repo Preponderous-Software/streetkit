@@ -34,6 +34,33 @@ The binary layout is documented at the top of `streetkit/transit/writer.py`.
 A vehicle between two stops is interpolated along the shape by time; at a stop (between arrival and departure) it
 waits. `heading` is radians clockwise from north.
 
+The first call for a date builds an index of the trips that run on that day and the one before it, ordered by when they
+start; each call after that looks only at the trips that could be on the road at that time, so it is cheap enough to
+make every frame. The index is kept until another date is asked for, so one `Transit` belongs to one thread.
+
+`app/mountain_time.h` turns a Unix time into the local Colorado date (daylight saving included) for that call:
+`mountainDate(std::time(nullptr))`.
+
+Transit files of version 2 carry stop names (after the trips, so a version 1 reader that stops at the trips still reads
+them): `Vehicle::stop` is the stop a vehicle is at or heading to, `Transit::stopName(v.stop)` its name and `Vehicle::toStop`
+the metres to it. A version 1 file has no names (`stop` is -1).
+
+## Draw it
+
+`include/streetkit/app/transit_view.h` draws the vehicles as buses for any game on streetkit: a box body in the route's
+colour, a white roof, a row of window panes, lamps and wheels, standing on the ground, turned the way it drives and tilted to the slope.
+
+    streetkit::app::TransitView buses;
+    buses.update(transit, date, seconds, stream, walker.x, walker.z);   // each frame
+    buses.upload(engine, transit);                                       // before the frame's submits
+    if (const auto* bus = buses.nearest(60)) hud(transit.routes()[bus->route].name, bus->distance);
+
+A bus is a Strata mesh (primitives cannot turn), so the view holds a fixed pool of `kBusMeshes` (12): the nearest buses
+within `kBusReach` (450 m) on tiles that have arrived. A host adds `kBusMeshes` to `StreamConfig::reservedMeshes`, so the
+ground never takes the pool's meshes. Buses dwelling at the same stop, which a transit centre has several of at once,
+stand a bay (3.4 m) apart, to the right of the road first. At night (`update(..., night)` with night.h's level) each bus
+has lit windows and lamps, as `glow()` points to hand to `strata_submit_points`; no extra meshes.
+
 ## Real data: Transfort, Fort Collins
 
 - Feed: https://ridetransfort.com/wp-content/uploads/transfort_gtfs.zip (listed in the Mobility Database as mdb-3521
@@ -55,6 +82,14 @@ waits. `heading` is radians clockwise from north.
   > or affiliated with Transfort. Timetable data may be inaccurate; buses shown here are not live.
 
   Do not use the Transfort name or logo as a brand of the game.
+
+## Why five buses stand at the transit centre at noon
+
+Transfort runs a pulse timetable: its routes meet at the downtown transit centre and leave together on the hour. On a
+Monday 38 trips of the feed have their first departure at exactly 12:00:00 (4 at 12:10, none at 03:00; on a Sunday one at
+12:00), so at 12:00 sharp five buses of the area wait at the same stop, and ten minutes later two. That is the data, not
+a clamp or a leaking service day: the same query at 03:00 returns no vehicles and at other minutes it returns the buses
+on the road. (The cluster seemed to be there at every time only because the times first tried were all on the hour.)
 
 ## Sanity check on the Old Town area
 

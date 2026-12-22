@@ -24,6 +24,8 @@ struct Vehicle {
     double east = 0, north = 0;  // UTM, the tile grid's frame
     double heading = 0;       // radians clockwise from north
     bool atStop = false;      // dwelling at a stop rather than between two
+    int stop = -1;            // the stop it is at, or the next it is heading to: an index for Transit::stopName; -1 if unnamed
+    double toStop = 0;        // metres along the route to that stop; 0 at it
 };
 
 class Transit {
@@ -39,15 +41,22 @@ public:
     const std::vector<TransitRoute>& routes() const { return routes_; }
     size_t tripCount() const { return trips_.size(); }
 
+    // The name of a stop, as Vehicle::stop gives it. Empty for -1 and for a file with no names (a version 1 file).
+    const std::string& stopName(int index) const {
+        static const std::string none;
+        return index >= 0 && static_cast<size_t>(index) < stopNames_.size() ? stopNames_[static_cast<size_t>(index)] : none;
+    }
+
     // Every vehicle running at `seconds` after midnight on the local `date` (yyyymmdd). A trip that began yesterday
-    // and has run past midnight is found by looking at yesterday's service day too.
+    // and has run past midnight is found by looking at yesterday's service day too. Only the trips that run on those
+    // two days and could be on the road at that time are looked at, so this is cheap enough to call every frame.
+    // The index for a date is kept until another date is asked for, so one Transit is for one thread.
     std::vector<Vehicle> vehiclesAt(int date, double seconds) const {
         std::vector<Vehicle> out;
-        const int yesterday = previousDay(date);
-        for (const Trip& t : trips_) {
-            if (runsOn(services_[t.service], date)) place(t, seconds, out);
-            if (runsOn(services_[t.service], yesterday)) place(t, seconds + kDay, out);
-        }
+        const std::vector<Run>& runs = runsFor(date);
+        const auto first = std::lower_bound(runs.begin(), runs.end(), seconds - longest_,
+                                            [](const Run& r, double time) { return r.from < time; });
+        for (auto it = first; it != runs.end() && it->from <= seconds; ++it) place(trips_[it->trip], seconds + it->shift, out);
         return out;
     }
 
@@ -60,13 +69,21 @@ public:
 private:
     static constexpr double kDay = 86400;
 
+    static constexpr uint32_t kNoName = 0xFFFFFFFF;
     struct Stop {
         int32_t arrive, depart;
         float along;
+        uint32_t name = kNoName;
     };
     struct Trip {
         uint32_t route, shape, service;
         std::vector<Stop> stops;
+    };
+    // A trip on the road on one local day: `shift` is what to add to the day's clock to get the trip's own (a day for
+    // a trip that began yesterday), and it starts at `from` on the day's clock.
+    struct Run {
+        uint32_t trip;
+        double shift, from;
     };
     struct Shape {
         std::vector<float> x, y, along;  // along[i] is the metres from the first point to point i
@@ -82,7 +99,7 @@ private:
         char magic[8];
         in.copy(magic, 8);
         if (std::memcmp(magic, "SKTRANS1", 8) != 0) throw std::runtime_error("not a transit file");
-        in.get<uint32_t>();  // version
+        in.get<uint32_t>();  // version: 1 has no stop names, and its trips are read the same way
         originEast_ = in.get<double>();
         originNorth_ = in.get<double>();
         const uint32_t routes = in.get<uint32_t>(), shapes = in.get<uint32_t>(), services = in.get<uint32_t>(),
@@ -91,6 +108,12 @@ private:
         for (uint32_t i = 0; i < shapes; ++i) shapes_.push_back(readShape(in));
         for (uint32_t i = 0; i < services; ++i) services_.push_back(readService(in));
         for (uint32_t i = 0; i < trips; ++i) trips_.push_back(readTrip(in));
+        if (in.at < in.end) readStopNames(in);  // version 2: the names follow the trips, and version 1 ends there
+        for (const Trip& t : trips_) {
+            if (t.stops.empty() || t.shape >= shapes_.size() || t.service >= services_.size())
+                throw std::runtime_error("transit file has a trip that goes nowhere");
+            longest_ = std::max<double>(longest_, t.stops.back().depart - t.stops.front().arrive);
+        }
     }
 
     struct Reader {
@@ -108,6 +131,20 @@ private:
             return v;
         }
     };
+
+    void readStopNames(Reader& in) {
+        const uint32_t names = in.get<uint32_t>();
+        for (uint32_t i = 0; i < names; ++i) {
+            std::string name(in.get<uint16_t>(), '\0');
+            in.copy(name.data(), name.size());
+            stopNames_.push_back(std::move(name));
+        }
+        for (Trip& t : trips_)
+            for (Stop& s : t.stops) {
+                const uint32_t index = in.get<uint32_t>();
+                s.name = index < stopNames_.size() ? index : kNoName;
+            }
+    }
 
     static TransitRoute readRoute(Reader& in) {
         TransitRoute r;
@@ -158,7 +195,9 @@ private:
         return t;
     }
 
-    // Days since 1970-01-01 (Howard Hinnant's civil-days algorithm), so the weekday and the day before are exact.
+public:
+    // Days since 1970-01-01 (Howard Hinnant's civil-days algorithm), so the weekday and the day before are exact. Public
+    // for the clocks that turn a Unix time into the date vehiclesAt wants (app/mountain_time.h).
     static int64_t daysFromDate(int date) {
         int y = date / 10000;
         const int m = date / 100 % 100, d = date % 100;
@@ -182,6 +221,7 @@ private:
         return y * 10000 + m * 100 + d;
     }
 
+private:
     static int previousDay(int date) { return dateFromDays(daysFromDate(date) - 1); }
 
     static int mondayBasedWeekday(int date) {
@@ -198,6 +238,24 @@ private:
         if (contains(s.added, date)) return true;
         const bool inRange = static_cast<uint32_t>(date) >= s.start && static_cast<uint32_t>(date) <= s.end;
         return inRange && (s.mask >> mondayBasedWeekday(date) & 1);
+    }
+
+    // The trips on the road on `date` or on yesterday's service day, by when they start. Built on the first ask for a date.
+    const std::vector<Run>& runsFor(int date) const {
+        if (indexed_ != date) {
+            runs_.clear();
+            for (double shift : {0.0, kDay}) {
+                const int day = shift == 0 ? date : previousDay(date);
+                for (uint32_t i = 0; i < trips_.size(); ++i) {
+                    const Trip& t = trips_[i];
+                    if (runsOn(services_[t.service], day))
+                        runs_.push_back({i, shift, t.stops.front().arrive - shift});
+                }
+            }
+            std::stable_sort(runs_.begin(), runs_.end(), [](const Run& a, const Run& b) { return a.from < b.from; });
+            indexed_ = date;
+        }
+        return runs_;
     }
 
     // Appends the trip's vehicle if `t` seconds into its service day it is between its first arrival and last departure.
@@ -218,11 +276,18 @@ private:
         Vehicle v = at(shapes_[trip.shape], along);
         v.route = static_cast<int>(trip.route);
         v.atStop = atStop;
+        v.stop = next->name == kNoName ? -1 : static_cast<int>(next->name);
+        v.toStop = std::max(0.0, next->along - along);
         out.push_back(v);
     }
 
     Vehicle at(const Shape& s, double along) const {
         Vehicle v;
+        if (s.x.size() < 2) {  // a shape of one point is a bus that is not going anywhere: there is no segment to clamp to
+            v.east = originEast_ + (s.x.empty() ? 0.0f : s.x[0]);
+            v.north = originNorth_ + (s.y.empty() ? 0.0f : s.y[0]);
+            return v;
+        }
         const size_t last = s.along.size() - 1;
         const auto it = std::lower_bound(s.along.begin(), s.along.end(), static_cast<float>(along));
         const size_t hi = std::clamp<size_t>(static_cast<size_t>(it - s.along.begin()), 1, last);
@@ -240,6 +305,10 @@ private:
     std::vector<Shape> shapes_;
     std::vector<Service> services_;
     std::vector<Trip> trips_;
+    std::vector<std::string> stopNames_;
+    double longest_ = 0;  // the longest a trip takes, which bounds how far back a start time can be and still be on the road
+    mutable int indexed_ = -1;
+    mutable std::vector<Run> runs_;
 };
 
 }  // namespace streetkit

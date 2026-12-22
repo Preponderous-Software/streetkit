@@ -40,6 +40,7 @@ class Feed:
         with zipfile.ZipFile(path) as zf:
             self.stops = {r["stop_id"]: (float(r["stop_lon"]), float(r["stop_lat"]))
                           for r in read_table(zf, "stops.txt") if r.get("stop_lat") and r.get("stop_lon")}
+            self.stop_names = {r["stop_id"]: (r.get("stop_name") or "").strip() for r in read_table(zf, "stops.txt")}
             self.routes = {r["route_id"]: r for r in read_table(zf, "routes.txt")}
             self.trips = {r["trip_id"]: r for r in read_table(zf, "trips.txt")}
             self.calendar = {r["service_id"]: r for r in read_table(zf, "calendar.txt")}
