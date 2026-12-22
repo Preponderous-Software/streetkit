@@ -155,6 +155,208 @@ struct Flight {
     }
 };
 
+// The fixture has no named road, so no lamps: the world with one across the start tile, 20 m north of its south edge, running on across its neighbours.
+World withMainStreet(World world, double tile) {
+    world.streets.addName(0, "Main Street");
+    StreetRoad road;
+    road.street = 0;
+    const double south = std::floor(world.startNorth / tile) * tile + 20, west = std::floor(world.startEast / tile) * tile;
+    road.en = {west - 10 * tile, south, west + 10 * tile, south};   // across the whole fixture
+    world.streets.roads.push_back(road);
+    return world;
+}
+
+// A tile's lamps are those inside its area, at most the cap, and the same places as on the whole map.
+void checkLampsByArea() {
+    Streets streets;
+    streets.addName(0, "Long Road");
+    StreetRoad road;
+    road.street = 0;
+    road.en = {0, 50, 1000, 50};
+    streets.roads.push_back(road);
+    const std::vector<Lamp> all = placeLamps(streets);
+    const LampArea tile{200, 0, 400, 100};
+    const std::vector<Lamp> part = placeLamps(streets, tile);
+    CHECK(!part.empty() && part.size() < all.size());
+    for (const Lamp& l : part) {
+        CHECK(tile.holds(l.east, l.north));
+        CHECK(std::any_of(all.begin(), all.end(), [&](const Lamp& a) { return a.east == l.east && a.north == l.north; }));
+    }
+    CHECK(placeLamps(streets, tile, 2).size() == 2);
+}
+
+// Holds back one tile (answers Pending) until released.
+class HoldingSource : public v2::TileSource {
+public:
+    explicit HoldingSource(v2::TileSource& inner) : inner_(inner) {}
+    std::string held;
+    v2::Fetch request(v2::Blob kind, const std::string& hash, std::vector<char>& bytes, std::string* error = nullptr) override {
+        if (kind == v2::Blob::Tile && !held.empty() && hash == held) return v2::Fetch::Pending;
+        return inner_.request(kind, hash, bytes, error);
+    }
+
+private:
+    v2::TileSource& inner_;
+};
+
+// Fails the first `failures` requests for the held tile, then serves it.
+class FlakySource : public v2::TileSource {
+public:
+    explicit FlakySource(v2::TileSource& inner) : inner_(inner) {}
+    std::string flaky;
+    int failures = 0;
+    v2::Fetch request(v2::Blob kind, const std::string& hash, std::vector<char>& bytes, std::string* error = nullptr) override {
+        if (kind == v2::Blob::Tile && hash == flaky && failures > 0) {
+            --failures;
+            if (error) *error = "flaky";
+            return v2::Fetch::Failed;
+        }
+        return inner_.request(kind, hash, bytes, error);
+    }
+
+private:
+    v2::TileSource& inner_;
+};
+
+// The level 0 tiles of the set with their hashes.
+std::vector<v2::TileEntry> levelZeroEntries(v2::TileSource& source, const v2::RootManifest& root) {
+    std::vector<v2::TileEntry> found;
+    std::vector<v2::SubtreeRef> todo{root.top};
+    while (!todo.empty()) {
+        const v2::SubtreeRef ref = todo.back();
+        todo.pop_back();
+        std::vector<char> bytes;
+        v2::Subtree subtree;
+        std::string error;
+        v2::Fetch got = v2::Fetch::Pending;
+        for (int asks = 0; got == v2::Fetch::Pending && asks < 100; ++asks) got = source.request(v2::Blob::Subtree, ref.hash, bytes, &error);
+        CHECK(got == v2::Fetch::Ready && v2::parseSubtree(std::string(bytes.begin(), bytes.end()), subtree, &error));
+        for (const v2::TileEntry& t : subtree.tiles)
+            if (t.id.level == 0) found.push_back(t);
+        todo.insert(todo.end(), subtree.deeper.begin(), subtree.deeper.end());
+    }
+    return found;
+}
+
+// A tile that fails is asked for again after a wait and arrives; one that keeps failing is given up on after its retries.
+void checkFailedTilesAreRetried(StrataEngine* engine, v2::TileSource& source, const v2::RootManifest& root, const World& world) {
+    const std::vector<v2::TileEntry> tiles = levelZeroEntries(source, root);
+    const v2::TileId nearId{0, static_cast<int>(std::floor(world.startEast / root.tileSize)), static_cast<int>(std::floor(world.startNorth / root.tileSize))};
+    std::string nearHash;
+    for (const v2::TileEntry& t : tiles)
+        if (t.id == nearId) nearHash = t.hash;
+    CHECK(!nearHash.empty());
+    FlakySource flaky(source);
+    flaky.flaky = nearHash;
+    LodStreamConfig config;
+    config.reservedMeshes = static_cast<int>(kReserved);
+    config.retryFrames = 3;
+    config.maxTileRetries = 2;
+    const float x = static_cast<float>(root.tileSize / 2), z = static_cast<float>(root.tileSize / 2);
+    flaky.failures = 2;   // two failures, three tries allowed
+    {
+        StreamV2 stream(engine, root, TileKey{nearId.ix, nearId.iy}, config, flaky);
+        for (int f = 0; f < kMaxSettleFrames && !stream.resident(nearId); ++f) CHECK(stream.update(x, 30.0f, z, kUploadBudgetMs));
+        CHECK(stream.resident(nearId));
+        CHECK(stream.failedTiles() == 0);
+    }
+    flaky.failures = 1000;   // never
+    StreamV2 stream(engine, root, TileKey{nearId.ix, nearId.iy}, config, flaky);
+    for (int f = 0; f < 200; ++f) CHECK(stream.update(x, 30.0f, z, kUploadBudgetMs));
+    CHECK(!stream.resident(nearId));
+    CHECK(stream.failedTiles() == 1);
+    const int left = flaky.failures;
+    for (int f = 0; f < 200; ++f) CHECK(stream.update(x, 30.0f, z, kUploadBudgetMs));
+    CHECK(flaky.failures == left);   // given up: no more asks
+}
+
+// From street level, nearest-first gets the tile under the camera with fewer downloads than coarsest-first, which first
+// fetches the ancestors that would have covered it.
+void checkNearestFirst(StrataEngine* engine, v2::TileSource& source, const v2::RootManifest& root, const World& world) {
+    const TileKey origin{static_cast<int>(std::floor(world.startEast / root.tileSize)), static_cast<int>(std::floor(world.startNorth / root.tileSize))};
+    const float x = static_cast<float>(root.tileSize / 2), z = static_cast<float>(root.tileSize / 2);
+    auto fetchesUntilUnderfoot = [&](LoadOrder order) {
+        LodStreamConfig config;
+        config.reservedMeshes = static_cast<int>(kReserved);
+        config.maxRequests = 1;
+        config.loadOrder = order;
+        StreamV2 stream(engine, root, origin, config, source);
+        const v2::TileId under{0, origin.ix, origin.iy};
+        for (int f = 0; f < 2 * kMaxSettleFrames && !stream.resident(under); ++f) CHECK(stream.update(x, 2.0f, z, kUploadBudgetMs));
+        CHECK(stream.resident(under));
+        return stream.tilesFetched();
+    };
+    const int coarse = fetchesUntilUnderfoot(LoadOrder::CoarsestFirst), near = fetchesUntilUnderfoot(LoadOrder::NearestFirst);
+    CHECK(near < coarse);
+    CHECK(near >= 1);
+}
+
+// A larger threshold draws a coarser cut once the coarse tiles are in.
+void checkThresholdSetter(StrataEngine* engine, v2::TileSource& source, const v2::RootManifest& root, const World& world) {
+    LodStreamConfig config;
+    config.reservedMeshes = static_cast<int>(kReserved);
+    const TileKey origin{static_cast<int>(std::floor(world.startEast / root.tileSize)), static_cast<int>(std::floor(world.startNorth / root.tileSize))};
+    StreamV2 stream(engine, root, origin, config, source);
+    const float x = static_cast<float>(root.tileSize / 2), z = static_cast<float>(root.tileSize / 2);
+    for (int f = 0; f < kMaxSettleFrames && (stream.drawn().empty() || stream.waiting() > 0); ++f) CHECK(stream.update(x, 60.0f, z, kUploadBudgetMs));
+    const size_t fine = stream.drawn().size();
+    CHECK(fine > 1);
+    stream.setSseThreshold(1e6);
+    CHECK(stream.sseThreshold() == 1e6);
+    for (int f = 0; f < kMaxSettleFrames && stream.drawn().size() >= fine; ++f) CHECK(stream.update(x, 60.0f, z, kUploadBudgetMs));   // the coarse tiles must come first
+    CHECK(stream.drawn().size() < fine);
+}
+
+// With one night slot, a far tile takes it while the near tile is held back; when the near tile arrives it takes the slot over.
+void checkNearerTileTakesTheNightSlot(StrataEngine* engine, v2::TileSource& source, const v2::RootManifest& root, const World& world) {
+    const std::vector<v2::TileEntry> tiles = levelZeroEntries(source, root);
+    const v2::TileId nearId{0, static_cast<int>(std::floor(world.startEast / root.tileSize)), static_cast<int>(std::floor(world.startNorth / root.tileSize))};
+    const v2::TileEntry* far = nullptr;
+    std::string nearHash;
+    for (const v2::TileEntry& t : tiles) {
+        if (t.id == nearId) nearHash = t.hash;
+        else if (t.id.iy == nearId.iy) far = &t;   // the road runs along this row
+    }
+    CHECK(far != nullptr && !nearHash.empty());
+    if (!far || nearHash.empty()) return;
+
+    HoldingSource holding(source);
+    holding.held = nearHash;
+    LodStreamConfig config;
+    config.reservedMeshes = static_cast<int>(kReserved);
+    config.nightTiles = 1;
+    const TileKey origin{nearId.ix, nearId.iy};
+    StreamV2 stream(engine, root, origin, config, holding);
+    stream.setWorld(withMainStreet(world, root.tileSize));
+    // The middle of the near tile: the fixture's start is the corner where four tiles meet, equally near to all.
+    const float x = static_cast<float>(root.tileSize / 2), z = static_cast<float>(root.tileSize / 2);
+    for (int f = 0; f < kMaxSettleFrames && !stream.hasNight(far->id); ++f) CHECK(stream.update(x, 30.0f, z, kUploadBudgetMs));
+    CHECK(stream.hasNight(far->id));
+    CHECK(!stream.resident(nearId));
+    holding.held.clear();
+    for (int f = 0; f < kMaxSettleFrames && !stream.hasNight(nearId); ++f) CHECK(stream.update(x, 30.0f, z, kUploadBudgetMs));
+    CHECK(stream.hasNight(nearId));
+    CHECK(!stream.hasNight(far->id));
+    CHECK(stream.nightMeshes() <= kBudgetNightMeshes);
+}
+
+// The nearest level 0 tiles have night meshes, within the reservation of mesh_budget.h, which come and go with the dark and
+// never push the stream past Strata's limit.
+void checkNight(StreamV2& stream, Flight& flight, float x, float z) {
+    const v2::TileId under{0, static_cast<int>(std::floor(stream.east(x) / flight.root.tileSize)), static_cast<int>(std::floor(stream.north(z) / flight.root.tileSize))};
+    CHECK(stream.nightMeshes() > 0);
+    CHECK(!stream.lamps().empty());                       // the lamps NightView puts posts and lights on
+    CHECK(stream.nightMeshes() <= kBudgetNightMeshes);   // one slot
+    CHECK(stream.hasNight(under));                        // and the nearest tile has it, however the tiles arrived
+    const int day = stream.meshes();
+    CHECK(stream.setNightLevel(1.0f));
+    for (int f = 0; f < 3; ++f) flight.frame(x, stream.groundAt(x, z) + 2.0f, z);
+    CHECK(stream.meshes() == day);
+    CHECK(stream.setNightLevel(0.5f) && stream.setNightLevel(0.0f));
+    for (int f = 0; f < 3; ++f) flight.frame(x, stream.groundAt(x, z) + 2.0f, z);
+    CHECK(stream.meshes() == day);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -172,6 +374,7 @@ int main(int argc, char** argv) {
         return 77;
     }
 
+    checkLampsByArea();
     DirectoryHttpTransport transport(argv[1], "http://tiles.test/set", 2);
     v2::HttpTileSource source(transport, "http://tiles.test/set");
     v2::RootManifest root;
@@ -187,7 +390,15 @@ int main(int argc, char** argv) {
     const TileKey origin{static_cast<int>(std::floor(world.startEast / root.tileSize)), static_cast<int>(std::floor(world.startNorth / root.tileSize))};
     LodStreamConfig config;
     config.reservedMeshes = static_cast<int>(kReserved);
+    config.nightTiles = 1;   // the fixture has four level 0 tiles: one slot, so the nearest must win it
     StreamV2 stream(host.e, root, origin, config, source);
+    const float lookDown[3] = {0, -1, 0}, screenUp[3] = {0, 0, -1};   // as render() looks
+    stream.setLook(lookDown, screenUp);
+    stream.setWorld(withMainStreet(world, root.tileSize));
+    checkNearerTileTakesTheNightSlot(host.e, source, root, world);
+    checkFailedTilesAreRetried(host.e, source, root, world);
+    checkThresholdSetter(host.e, source, root, world);
+    checkNearestFirst(host.e, source, root, world);
     const std::set<v2::TileId> ground = levelZeroTiles(source, root);
     CHECK(!ground.empty());
     Flight flight{host.e, stream, root, ground, origin, world.startEast, world.startNorth};
@@ -199,6 +410,7 @@ int main(int argc, char** argv) {
     CHECK(stream.groundAt(x, z) > -1000 && stream.groundAt(x, z) < 10000);
     CHECK(std::any_of(stream.drawn().begin(), stream.drawn().end(), [](const v2::TileId& id) { return id.level == 0; }));
     CHECK(stream.waiting() == 0);
+    checkNight(stream, flight, x, z);
     const size_t downBytes = stream.bytesFetched();
     const int downMeshes = stream.peakMeshes();
 

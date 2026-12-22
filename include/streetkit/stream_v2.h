@@ -7,7 +7,10 @@
 // or HTTP in the browser), parses and uploads one tile at a time inside a time budget, shows the tiles the plan draws and
 // hides or drops the rest. World x, z are metres from the north-west corner of the origin tile, as in Stream.
 //
-// Not yet here: the night meshes (lit windows, lamp pools), which Stream makes for the nearest tiles.
+// Night: as Stream does, the nearest level 0 tiles (kBudgetNightTiles of them) get a mesh of lit windows and one of lamp
+// pools, kept with the tile and faded in by the alpha of two small textures as the night level rises (setNightLevel). The
+// lamps of a tile are placed along the world file's streets (setWorld) when the tile gets its night meshes. When all the
+// slots are taken, a nearer tile arriving takes the one of the farthest tile. Coarser tiles have no windows and no lamps.
 #pragma once
 
 #include <algorithm>
@@ -23,6 +26,8 @@
 #include "lod.h"
 #include "manifest_v2.h"
 #include "mesh_budget.h"
+#include "night.h"
+#include "night_textures.h"
 #include "strata/strata.h"
 #include "tile.h"
 #include "tile_source.h"
@@ -31,15 +36,27 @@
 
 namespace streetkit {
 
+// The order tiles are asked for in. CoarsestFirst fills in a view from the top tile down, so the first picture is small and
+// never has a hole. NearestFirst asks for the plan's highest-ranked tiles first, which is the nearest ones: a camera at street
+// level gets its own street in full before the coarse ancestors that would have covered it, and the ancestors whose children
+// all arrive first are never fetched. The cost is that the far view has holes until the coarse tiles arrive, so a game uses
+// it while a loading screen is up.
+enum class LoadOrder { CoarsestFirst, NearestFirst };
+
 struct LodStreamConfig {
     double sseThresholdPx = 16;        // a tile is refined while its error would show as more than this many pixels
     double verticalFov = 1.0471975512; // radians; setLens() follows the window
     double viewportHeightPx = 1080;
+    double aspect = 16.0 / 9.0;        // viewport width / height, for the frustum
     int maxTiles = 256;                // drawn at once, at most; Strata's meshes usually allow fewer (see mesh_budget.h)
     int terrainBands = 1;              // meshes a tile's ground is cut into
+    int nightTiles = kBudgetNightTiles; // level 0 tiles with night meshes, at most; the plan keeps room for kBudgetNightTiles
     int reservedMeshes = 8;            // of Strata's, kept for the host
     int maxRequests = 8;               // tiles being downloaded or waiting to be uploaded, at most
     double uploadBudgetMs = 0;         // milliseconds of upload one update() may spend, in steps of one mesh; 0 = no limit
+    LoadOrder loadOrder = LoadOrder::CoarsestFirst;
+    int maxTileRetries = 3;            // a tile that fails to download or parse is asked for again this many times, then given up
+    int retryFrames = 120;             // update() calls before the first retry; each one after waits twice as long
 };
 
 class StreamV2 {
@@ -60,9 +77,41 @@ public:
         return static_cast<float>((origin_.iy + 1) * root_.tileSize - (id.iy + 1) * sizeAt(id.level));
     }
 
-    void setLens(double verticalFov, double viewportHeightPx) {
+    // How fine the view is: the screen-space error in pixels a tile may show before it is refined. Takes effect on the next update().
+    void setSseThreshold(double pixels) { config_.sseThresholdPx = pixels; }
+    double sseThreshold() const { return config_.sseThresholdPx; }
+
+    void setLoadOrder(LoadOrder order) { config_.loadOrder = order; }
+
+    void setLens(double verticalFov, double viewportHeightPx, double aspect = 16.0 / 9.0) {
         config_.verticalFov = verticalFov;
         config_.viewportHeightPx = viewportHeightPx;
+        config_.aspect = aspect;
+    }
+
+    // Where the camera points, in world axes (x east, y up, z south) as given to update(). Tiles outside the view's frustum
+    // are not refined (see lod.h). `up` is the screen's up and must not be parallel to `forward`. Until this is called
+    // every direction counts as seen and nothing is culled.
+    void setLook(const float forward[3], const float up[3]) {
+        v2::LodLook look;
+        look.forward[0] = forward[0], look.forward[1] = -forward[2], look.forward[2] = forward[1];   // east, north, up
+        look.up[0] = up[0], look.up[1] = -up[2], look.up[2] = up[1];
+        look_ = look;
+    }
+
+    // The world's streets give the lamps whose pools light at night. Call it once, before the first update.
+    void setWorld(const World& world) { streets_ = world.streets; }
+
+    // How far the windows and lamp pools have come on, 0 by day to 1 (night.h, nightLevel). Cheap when it does not change
+    // a step of kNightSteps: a small texture write through the dusk, and by day the night meshes are moved out of sight.
+    bool setNightLevel(float level) {
+        const int step = nightStepOf(level);
+        if (step == nightStep_) return true;
+        const bool turned = (step > 0) != (nightStep_ > 0);
+        nightStep_ = step;
+        if (turned)
+            for (auto& entry : resident_) placeNight(entry.second);
+        return !textures_.created() || writeNightTextures();
     }
 
     // One frame of streaming for a camera at (x, y, z): y is metres above the datum. A negative budget means the config's.
@@ -71,6 +120,7 @@ public:
         if (budgetMs < 0) budgetMs = config_.uploadBudgetMs;
         const auto begun = std::chrono::steady_clock::now();
         view_ = viewAt(x, y, z);
+        ageFailures();
         v2::LodPlan plan = v2::planLod(tree_, view_, readySet());
         fetchSubtrees(plan);
         apply(plan);
@@ -90,6 +140,7 @@ public:
         drawn_.clear();
         arrived_.clear();
         requested_.clear();
+        textures_ = NightTextures{};
         meshCount_ = 0;
         blocked_ = false;
     }
@@ -97,6 +148,17 @@ public:
     // The tiles drawn now, and how many of Strata's meshes the stream holds (hidden tiles' included).
     const std::vector<v2::TileId>& drawn() const { return drawn_; }
     int meshes() const { return meshCount_; }
+    // Whether the tile has lit windows or lamp pools.
+    bool hasNight(const v2::TileId& id) const {
+        const auto found = resident_.find(id);
+        return found != resident_.end() && !found->second.night.empty();
+    }
+    // How many of those are lit windows and lamp pools.
+    int nightMeshes() const {
+        int n = 0;
+        for (const auto& entry : resident_) n += static_cast<int>(entry.second.night.size());
+        return n;
+    }
     int peakMeshes() const { return peakMeshes_; }
     int tileCount() const { return static_cast<int>(resident_.size()); }
     // The mesh budget the plan works to; the stream never holds more than Strata's limit less the host's.
@@ -109,6 +171,19 @@ public:
     size_t bytesFetched() const { return bytesFetched_; }
     int tilesFetched() const { return tilesFetched_; }
     const Solids& solids() const { return solids_; }
+    // The lamps along the streets of the tiles that have night meshes (what NightView puts posts and lights on). The list
+    // changes when a nearer tile takes the night slot of a farther one.
+    const std::vector<Lamp>& lamps() const {
+        if (lampsStale_) {
+            lamps_.clear();
+            for (const auto& entry : resident_) lamps_.insert(lamps_.end(), entry.second.lamps.begin(), entry.second.lamps.end());
+            lampsStale_ = false;
+        }
+        return lamps_;
+    }
+    // Tiles given up on after their retries, and tiles waiting for one.
+    int failedTiles() const { return static_cast<int>(std::count_if(failedTiles_.begin(), failedTiles_.end(), [&](const auto& e) { return e.second.attempts > config_.maxTileRetries; })); }
+    int retrying() const { return static_cast<int>(failedTiles_.size()) - failedTiles(); }
     const std::vector<StrataRenderItem>& trees() const { return trees_; }
 
     // Whether the tile is in memory, drawn or not.
@@ -130,7 +205,8 @@ private:
     struct Resident {
         v2::TileId id;
         Tile tile;                         // its heights and sizes: the meshes are on the GPU
-        std::vector<uint32_t> ids;
+        std::vector<uint32_t> ids, night;   // every mesh, and those that are only for the dark
+        std::vector<Lamp> lamps;            // the lamps whose pools are in `night`
         std::vector<StrataRenderItem> trees;
         bool visible = true;
     };
@@ -142,6 +218,8 @@ private:
         v.east = east(x), v.north = north(z), v.height = y;
         v.verticalFov = config_.verticalFov;
         v.viewportHeightPx = config_.viewportHeightPx;
+        v.look = look_;
+        if (v.look) v.look->aspect = config_.aspect;
         v.sseThresholdPx = config_.sseThresholdPx;
         v.maxTiles = config_.maxTiles;
         v.budget.meshLimit = STRATA_MAX_MESHES;
@@ -238,10 +316,21 @@ private:
         return std::any_of(plan.load.begin(), plan.load.end(), [&](const v2::TileRequest& r) { return r.id == id; });
     }
 
-    void setVisible(Resident& r, bool visible) {
+    // Moves a mesh in sight (the identity) or far out of it: an invisible mesh is still paid for.
+    void show(uint32_t id, bool shown) {
         const float away[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -100000, 0, 1};
-        for (uint32_t id : r.ids) check(strata_set_mesh_transform(engine_, id, visible ? nullptr : away), "mesh transform");
+        check(strata_set_mesh_transform(engine_, id, shown ? nullptr : away), "mesh transform");
+    }
+
+    void setVisible(Resident& r, bool visible) {
+        for (uint32_t id : r.ids) show(id, visible);
         r.visible = visible;
+        placeNight(r);
+    }
+
+    // The night meshes are in sight when the tile is and it is dark.
+    void placeNight(const Resident& r) {
+        for (uint32_t id : r.night) show(id, r.visible && nightStep_ > 0);
     }
 
     void release(Resident& r) {
@@ -252,11 +341,12 @@ private:
         if (r.id.level == 0) solids_.remove({r.id.ix, r.id.iy});
     }
 
-    // The plan's loads, coarsest level first and then as the plan ranks them: a view fills in from the top tile down, so the
-    // first picture is small and every later one has something under it.
-    static std::vector<v2::TileRequest> loadOrder(const v2::LodPlan& plan) {
+    // The plan's loads in the configured order (see LoadOrder): by default coarsest level first and then as the plan ranks them,
+    // so that the first picture is small and every later one has something under it.
+    std::vector<v2::TileRequest> loadOrder(const v2::LodPlan& plan) const {
         std::vector<v2::TileRequest> order = plan.load;
-        std::stable_sort(order.begin(), order.end(), [](const v2::TileRequest& a, const v2::TileRequest& b) { return a.id.level > b.id.level; });
+        if (config_.loadOrder == LoadOrder::CoarsestFirst)
+            std::stable_sort(order.begin(), order.end(), [](const v2::TileRequest& a, const v2::TileRequest& b) { return a.id.level > b.id.level; });
         return order;
     }
 
@@ -276,7 +366,7 @@ private:
         }
         for (const v2::TileRequest& want : loadOrder(plan)) {
             if (requested_.size() + arrived_.size() >= static_cast<size_t>(config_.maxRequests)) break;
-            if (isLoading(want.id) || failedTiles_.count(want.id)) continue;
+            if (isLoading(want.id) || failureBlocks(want.id)) continue;
             requested_[want.id] = want.hash;
         }
     }
@@ -293,7 +383,20 @@ private:
 
     void fail(const v2::TileId& id, const std::string& why) {
         std::fprintf(stderr, "streetkit: tile %d/%d/%d: %s\n", id.level, id.ix, id.iy, why.c_str());
-        failedTiles_.insert(id);
+        Failure& failure = failedTiles_[id];
+        ++failure.attempts;
+        failure.framesLeft = config_.retryFrames << std::min(failure.attempts - 1, 8);
+    }
+
+    // A failed tile is asked for again after a wait that doubles, up to maxTileRetries times.
+    bool failureBlocks(const v2::TileId& id) const {
+        const auto found = failedTiles_.find(id);
+        return found != failedTiles_.end() && (found->second.attempts > config_.maxTileRetries || found->second.framesLeft > 0);
+    }
+
+    void ageFailures() {
+        for (auto& entry : failedTiles_)
+            if (entry.second.framesLeft > 0) --entry.second.framesLeft;
     }
 
     // The tile being uploaded, with where it stands.
@@ -368,7 +471,10 @@ private:
         r.tile = pending_->upload.takeTile();
         arrived_.erase(r.id);
         pending_.reset();
-        if (r.id.level == 0) solids_.add(r.tile, offsetX(r.id), offsetZ(r.id));
+        if (r.id.level == 0) {
+            solids_.add(r.tile, offsetX(r.id), offsetZ(r.id));
+            giveNight(r);
+        }
         addTreeItems(r);
         std::vector<TileMesh>().swap(r.tile.meshes);
         std::vector<uint8_t>().swap(r.tile.colors);
@@ -385,6 +491,102 @@ private:
             --meshCount_;
         }
         pending_.reset();
+    }
+
+    int nightTiles() const {
+        return static_cast<int>(std::count_if(resident_.begin(), resident_.end(), [](const auto& e) { return !e.second.night.empty(); }));
+    }
+
+    double distanceSquaredTo(const v2::TileId& id) const {
+        const double size = sizeAt(id.level);
+        const double dx = std::max({id.ix * size - view_.east, 0.0, view_.east - (id.ix + 1) * size});
+        const double dy = std::max({id.iy * size - view_.north, 0.0, view_.north - (id.iy + 1) * size});
+        return dx * dx + dy * dy;
+    }
+
+    Resident* farthestNightTile() {
+        Resident* farthest = nullptr;
+        for (auto& entry : resident_)
+            if (!entry.second.night.empty() && (!farthest || distanceSquaredTo(entry.first) > distanceSquaredTo(farthest->id))) farthest = &entry.second;
+        return farthest;
+    }
+
+    // Takes the night meshes off a tile (it may get them again when it is one of the nearest).
+    void releaseNight(Resident& r) {
+        for (uint32_t id : r.night) {
+            check(strata_remove_mesh(engine_, id), "remove mesh");
+            r.ids.erase(std::find(r.ids.begin(), r.ids.end(), id));
+            --meshCount_;
+        }
+        r.night.clear();
+        r.lamps.clear();
+        lampsStale_ = true;
+    }
+
+    // Gives a new level 0 tile its lit windows and lamp pools if it is among the nearest: when the slots are taken, the
+    // farthest tile's make way for a nearer one. Strata must also have the meshes.
+    void giveNight(Resident& r) {
+        if (nightTiles() >= std::min(config_.nightTiles, kBudgetNightTiles)) {
+            Resident* farthest = farthestNightTile();
+            if (!farthest || distanceSquaredTo(farthest->id) <= distanceSquaredTo(r.id)) return;
+            releaseNight(*farthest);
+        }
+        if (meshCount_ + kBudgetNightMeshes + config_.reservedMeshes <= STRATA_MAX_MESHES) addNightMeshes(r);
+    }
+
+    bool writeNightTextures() {
+        if (textures_.write(engine_, nightStep_)) return true;
+        std::fprintf(stderr, "streetkit: night textures: %s\n", strata_last_error());
+        return false;
+    }
+
+    // A level 0 tile's lit windows (one mesh a building mesh) and lamp pools, while its buildings are still in memory.
+    void addNightMeshes(Resident& r) {
+        if (!textures_.created() && !writeNightTextures()) return;
+        const float ox = offsetX(r.id), oz = offsetZ(r.id);
+        for (const TileMesh& m : r.tile.meshes)
+            if (m.kind == 0 && !addNight(r, litWindows(m, ox, oz), textures_.windows)) return;
+        r.lamps = lampsOf(r);
+        lampsStale_ = true;
+        addNight(r, poolsOf(r), textures_.pool);
+    }
+
+    // The lamps along the streets within the tile, not on a building.
+    std::vector<Lamp> lampsOf(const Resident& r) const {
+        const double size = root_.tileSize;
+        const LampArea area{r.id.ix * size, r.id.iy * size, (r.id.ix + 1) * size, (r.id.iy + 1) * size};
+        std::vector<Lamp> out = placeLamps(streets_, area, kMostLampsPerTile);
+        out.erase(std::remove_if(out.begin(), out.end(), [&](const Lamp& l) {
+            return solids_.inside(static_cast<float>(l.east - east(0)), static_cast<float>(north(0) - l.north));
+        }), out.end());
+        return out;
+    }
+
+    // The pools of those lamps.
+    GlowMesh poolsOf(const Resident& r) const {
+        GlowMesh pools;
+        const double size = root_.tileSize;
+        const float ox = offsetX(r.id), oz = offsetZ(r.id);
+        const auto ground = [&](float x, float z) { return r.tile.heightAt(std::clamp(x - ox, 0.0f, static_cast<float>(size)), std::clamp(z - oz, 0.0f, static_cast<float>(size))); };
+        for (const Lamp& lamp : r.lamps) addPool(pools, static_cast<float>(lamp.east - east(0)), static_cast<float>(north(0) - lamp.north), ground);
+        return pools;
+    }
+
+    // Adds one glow mesh to the tile. False when Strata is full or refuses; the tile is then left with the night it has.
+    bool addNight(Resident& r, const GlowMesh& glow, uint32_t texture) {
+        if (glow.empty()) return true;
+        uint32_t id = 0;
+        const StrataStatus status = addGlowMesh(engine_, glow, texture, &id);
+        if (status != STRATA_OK) {
+            if (!strataMeshLimitReached()) check(status, "night mesh");
+            return false;
+        }
+        r.ids.push_back(id);
+        r.night.push_back(id);
+        ++meshCount_;
+        peakMeshes_ = std::max(peakMeshes_, meshCount_);
+        show(id, nightStep_ > 0);
+        return true;
     }
 
     void addTreeItems(Resident& r) const {
@@ -417,11 +619,21 @@ private:
     LodStreamConfig config_;
     v2::TileSource& source_;
     v2::LodView view_;
+    std::optional<v2::LodLook> look_;
+    Streets streets_;
+    NightTextures textures_;
+    int nightStep_ = 0;
     float linear_[256];
     std::map<v2::TileId, Resident> resident_;
     std::map<v2::TileId, std::string> requested_;          // asked of the source, with the hash asked for
     std::map<v2::TileId, std::vector<char>> arrived_;      // downloaded, not uploaded yet
-    std::set<v2::TileId> failedTiles_, failedSubtrees_;
+    struct Failure {
+        int attempts = 0, framesLeft = 0;
+    };
+    std::map<v2::TileId, Failure> failedTiles_;
+    std::set<v2::TileId> failedSubtrees_;
+    mutable std::vector<Lamp> lamps_;
+    mutable bool lampsStale_ = false;
     std::optional<Pending> pending_;
     std::vector<v2::TileId> drawn_;
     Solids solids_;
