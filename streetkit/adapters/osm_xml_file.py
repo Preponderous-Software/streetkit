@@ -28,8 +28,9 @@ def _tags(el) -> dict:
     return {t.get("k"): t.get("v") for t in el.findall("tag") if t.get("k") in KEEP_TAGS}
 
 
-def sanitize(paths: list[Path], out: Path) -> dict:
-    """Merges overlapping downloads into one file at `out`, and returns how many of each element it kept."""
+def sanitize(paths: list[Path], out: Path, keep_node=None) -> dict:
+    """Merges overlapping downloads into one file at `out`, and returns how many of each element it kept.
+    `keep_node(tags)` names the tags of a node an area's style also reads; a node it keeps any of is kept."""
     nodes, ways, relations = {}, {}, {}
     for path in paths:
         for el in ET.parse(path).getroot():
@@ -45,14 +46,15 @@ def sanitize(paths: list[Path], out: Path) -> dict:
     member_ways = {ref for members, _ in relations.values() for typ, ref, _role in members if typ == "way"}
     kept_ways = {i: w for i, w in ways.items() if w[1] or i in member_ways}
     used = {ref for refs, _ in kept_ways.values() for ref in refs}
-    kept_nodes = {i: n for i, n in nodes.items() if i in used or n[2].get("natural") == "tree"}
+    kept_nodes = {i: n for i, n in nodes.items() if i in used or n[2].get("natural") == "tree" or (keep_node and keep_node(n[2]))}
 
     root = ET.Element("osm", ROOT_ATTRIBUTES)
     for nid in sorted(kept_nodes, key=int):
         lat, lon, tags = kept_nodes[nid]
         el = ET.SubElement(root, "node", {"id": nid, "lat": lat, "lon": lon})
-        for k in sorted(tags) if tags.get("natural") == "tree" else ():
-            ET.SubElement(el, "tag", {"k": k, "v": tags[k]})
+        kept = tags if tags.get("natural") == "tree" else keep_node(tags) if keep_node else {}
+        for k in sorted(kept):
+            ET.SubElement(el, "tag", {"k": k, "v": kept[k]})
     for wid in sorted(kept_ways, key=int):
         refs, tags = kept_ways[wid]
         el = ET.SubElement(root, "way", {"id": wid})

@@ -43,6 +43,10 @@ OpenStreetMap, USGS elevation and USGS lidar._
   by noise and height, the same in every tile), and OSM `natural=bare_rock`, `scree` and `cliff` are painted as rock
   (docs/MOUNTAINS.md). Trails become dirt lines by kind and `sac_scale`, and trees default to conifers. Without it,
   nothing changes.
+- **A Cycladic island.** With `"style": "cyclades"`, buildings are whitewashed blocks with flat or barrel-vaulted roofs
+  and small blue doors and windows, churches carry blue domes and bell gables, ground at sea level is sea, and a steep
+  face is banded volcanic rock. It needs no lidar: use `"elevation": "copernicus"`, `"terrain": "mountain"` and
+  `"ground": "dry"`. Without it, nothing changes (docs/CYCLADES.md).
 - **Eras.** With `"eras"` (a name and a lidar survey each), the area is built once per survey, with the buildings and
   heights that survey saw, and a list of what was built, torn down or changed between them; the C++ switches eras and
   can mark the changes (docs/ERAS.md). Without it, nothing changes.
@@ -81,7 +85,7 @@ A game keeps its area and data and calls streetkit for the rest.
 my-game/
   area.json        # {"name", "centre_lat", "centre_lon", "tile_size_m", "tiles_across", "cell_m"}, and optionally
                    # "overview_cell_m", "lidar_survey", "roofs" ("grid", the default, or "planes"), "roads",
-                   # "marking_style", "terrain", or for a city "boundary_relation", "margin_m", "osm_extract"
+                   # "marking_style", "terrain", "ground", "style", or for a city "boundary_relation", "margin_m", "osm_extract"
   data/raw/        # what `streetkit fetch | sanitize | lidar | roofs` write, committed with SOURCES.json
   data/landmarks.csv, data/building-overrides.csv   # optional
 ```
