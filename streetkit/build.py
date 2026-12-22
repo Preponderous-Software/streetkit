@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import multiprocessing
-import os
 import time
 
 from .core.area import Area
 from .core.osm_model import OsmData
 from .core.tiles import build_overview, build_tiles, painted_areas
 from .ports.tile_sink import TileSink
+from .core.workers import workers as worker_count
 
 _shared = {}
 
@@ -36,7 +36,7 @@ def build_all(area: Area, osm: OsmData, dem, sink: TileSink, streets: list = (),
     _shared.update(sink=sink, area=area, tiles=tiles, painted=painted, dem=dem, datum=datum, resume=resume)
     keys = sorted(tiles)[::sample]
     # Forked workers share the parsed data; there is no fork on Windows, and a small area does not need it.
-    workers = min(os.cpu_count() or 1, 16) if len(keys) > 32 and hasattr(os, "fork") else 1
+    workers = worker_count(len(keys))
     if workers > 1:
         with multiprocessing.get_context("fork").Pool(workers) as pool:
             written = []
