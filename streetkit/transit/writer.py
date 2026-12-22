@@ -4,7 +4,7 @@ Positions are metres east and north of the file's origin, which is the south-wes
 grid's UTM zone, so a vehicle and a tile share one frame. Heights are left to the client, which has the ground.
 Everything is little-endian.
 
-    file     := header route* shape* service* trip*
+    file     := header route* shape* service* trip* [stop_names]
     header   := "SKTRANS1" u32 version  f64 origin_east origin_north  u32 routes shapes services trips
     route    := u16 name_length, name bytes (UTF-8), u8 r g b
     shape    := u32 points, (f32 east north) * points
@@ -12,6 +12,12 @@ Everything is little-endian.
                 u32 date * added, u32 date * removed
     trip     := u32 route shape service stops, stop * stops
     stop     := i32 arrive depart (seconds after the service day began; may pass 86400), f32 metres_along_shape
+
+    stop_names := u32 names, (u16 length, name bytes (UTF-8)) * names, then for each trip in order, u32 name * stops
+                  (an index into the names, or 0xFFFFFFFF when the stop's name is not known)
+
+Version 2 added stop_names after the trips. A reader of version 1 stops reading after the trips and never sees them, so
+it reads a version 2 file; a version 2 reader takes a file that ends after the trips as one with no names.
 
 A trip that runs past midnight keeps its service day: its times go beyond 86400 and the reader looks back a day.
 """
@@ -24,7 +30,8 @@ from pathlib import Path
 from .build import TransitData
 
 MAGIC = b"SKTRANS1"
-VERSION = 1
+VERSION = 2
+NO_NAME = 0xFFFFFFFF
 HEADER = struct.Struct("<8sIddIIII")
 
 
@@ -43,6 +50,13 @@ def write_transit(data: TransitData, path: Path) -> None:
         out += struct.pack("<4I", t.route, t.shape, t.service, len(t.stops))
         for arrive, depart, metres in t.stops:
             out += struct.pack("<iif", arrive, depart, metres)
+    out += struct.pack("<I", len(data.stop_names))
+    for name in data.stop_names:
+        raw = name.encode("utf-8")
+        out += struct.pack(f"<H{len(raw)}s", len(raw), raw)
+    for t in data.trips:
+        names = t.names or [NO_NAME] * len(t.stops)
+        out += struct.pack(f"<{len(names)}I", *names)
     Path(path).write_bytes(bytes(out))
 
 

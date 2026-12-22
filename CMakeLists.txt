@@ -120,6 +120,14 @@ if(STREETKIT_BUILD_STREAM_TESTS AND STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   add_test(NAME stream_v2 COMMAND test_stream_v2 ${CMAKE_CURRENT_BINARY_DIR}/fixture_v2z)
   set_tests_properties(stream_v2 PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
+  add_executable(test_transit_view tests/cpp/test_transit_view.cpp)
+  target_link_libraries(test_transit_view PRIVATE streetkit strata::static)
+  if(NOT MSVC)
+    target_compile_options(test_transit_view PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME transit_view COMMAND test_transit_view)
+  set_tests_properties(transit_view PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")
   add_test(NAME stream COMMAND test_stream)
   set_tests_properties(stream PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "LIBGL_ALWAYS_SOFTWARE=1;GALLIUM_DRIVER=llvmpipe")

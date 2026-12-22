@@ -18,7 +18,7 @@ def east_of(metres: float) -> float:
 
 
 def feed(tmp_path, trips, stop_times, shapes="", frequencies=""):
-    stops = "stop_id,stop_lat,stop_lon\n" + "".join(f"s{i},{LAT},{east_of(i * 100.0)}\n" for i in range(3))
+    stops = "stop_id,stop_name,stop_lat,stop_lon\n" + "".join(f"s{i},Stop {i},{LAT},{east_of(i * 100.0)}\n" for i in range(3))
     files = {
         "stops.txt": stops,
         "routes.txt": "route_id,route_short_name,route_color\nr1,10,FF8000\n",
@@ -84,5 +84,7 @@ def test_file_header_and_size(tmp_path):
     assert (summary["routes"], summary["shapes"], summary["services"], summary["trips"]) == (1, 1, 1, 1)
     west, south, _, _ = AREA.bounds()
     assert summary["origin"] == (west, south)
-    expected = 8 + 4 + 16 + 16 + (2 + 2 + 3) + (4 + 16) + (1 + 3 + 16 + 4) + (16 + 2 * 12)
+    expected = 8 + 4 + 16 + 16 + (2 + 2 + 3) + (4 + 16) + (1 + 3 + 16 + 4) + (16 + 2 * 12) + (4 + 2 * (2 + 6) + 2 * 4)
     assert path.stat().st_size == expected
+    assert summary["version"] == 2
+    assert data.stop_names == ["Stop 0", "Stop 2"] and data.trips[0].names == [0, 1]

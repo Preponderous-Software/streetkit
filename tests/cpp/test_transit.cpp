@@ -81,6 +81,102 @@ std::vector<char> makeFeed() {
 
 bool near(double a, double b) { return std::fabs(a - b) < 1e-3; }
 
+// A header for a feed of one route, one shape of `points` points (given), one every-day service and `trips` trips.
+Bytes feedHeader(const std::vector<float>& shape, uint32_t trips) {
+    Bytes b;
+    b.putString("SKTRANS1");
+    b.put<uint32_t>(1);
+    b.put<double>(kEast0);
+    b.put<double>(kNorth0);
+    b.put<uint32_t>(1), b.put<uint32_t>(1), b.put<uint32_t>(1), b.put<uint32_t>(trips);
+    b.put<uint16_t>(3), b.putString("Bus"), b.put<uint8_t>(10), b.put<uint8_t>(20), b.put<uint8_t>(30);
+    b.put<uint32_t>(static_cast<uint32_t>(shape.size() / 2));
+    for (float p : shape) b.put<float>(p);
+    b.put<uint8_t>(0b1111111), b.put<uint8_t>(0), b.put<uint8_t>(0), b.put<uint8_t>(0);
+    b.put<uint32_t>(20261201), b.put<uint32_t>(20261231), b.put<uint32_t>(0), b.put<uint32_t>(0);
+    return b;
+}
+
+void putTrip(Bytes& b, const std::vector<StopSpec>& stops) {
+    b.put<uint32_t>(0), b.put<uint32_t>(0), b.put<uint32_t>(0), b.put<uint32_t>(static_cast<uint32_t>(stops.size()));
+    for (const StopSpec& s : stops) b.put<int32_t>(s.arrive), b.put<int32_t>(s.depart), b.put<float>(s.along);
+}
+
+// A shape of one point has no segment to stand on: the bus is at the point, not past the end of an array.
+void testSinglePointShape() {
+    Bytes b = feedHeader({30, 40}, 1);
+    putTrip(b, {{1000, 1000, 0}, {1100, 1100, 0}});
+    const Transit t = Transit::parse(b.data);
+    for (double s : {1000.0, 1050.0, 1100.0}) {
+        const auto v = t.vehiclesAt(kMonday, s);
+        CHECK(v.size() == 1 && near(v[0].east, kEast0 + 30) && near(v[0].north, kNorth0 + 40) && std::isfinite(v[0].heading));
+    }
+}
+
+// A trip that stops nowhere is not a trip: the file is refused when read, not when a bus is wanted.
+void testTripWithNoStops() {
+    Bytes b = feedHeader({0, 0, 100, 0}, 1);
+    putTrip(b, {});
+    bool threw = false;
+    try {
+        Transit::parse(b.data);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+// Version 2 puts the stops' names after the trips: a bus says which stop it is at or heading to, and how far. A file that
+// ends after the trips (version 1) reads as before, with no names.
+void testStopNames() {
+    Bytes b = feedHeader({0, 0, 200, 0}, 1);
+    putTrip(b, {{1000, 1000, 0}, {1100, 1120, 100}, {1200, 1200, 200}});
+    const Transit old = Transit::parse(b.data);
+    auto v = old.vehiclesAt(kMonday, 1050);
+    CHECK(v.size() == 1 && v[0].stop == -1 && old.stopName(v[0].stop).empty() && near(v[0].toStop, 50));
+    b.put<uint32_t>(2);
+    for (const char* name : {"Alpha", "Beta Street"}) b.put<uint16_t>(static_cast<uint16_t>(std::strlen(name))), b.putString(name);
+    b.put<uint32_t>(0), b.put<uint32_t>(1), b.put<uint32_t>(0xFFFFFFFF);  // the last stop has no name
+    const Transit named = Transit::parse(b.data);
+    v = named.vehiclesAt(kMonday, 1000);  // at the first stop
+    CHECK(v.size() == 1 && v[0].atStop && named.stopName(v[0].stop) == "Alpha" && near(v[0].toStop, 0));
+    v = named.vehiclesAt(kMonday, 1050);  // half way to the second
+    CHECK(v.size() == 1 && named.stopName(v[0].stop) == "Beta Street" && near(v[0].toStop, 50));
+    v = named.vehiclesAt(kMonday, 1150);  // on to the last, which has no name: 30 of 80 s on, 62.5 m to go
+    CHECK(v.size() == 1 && v[0].stop == -1 && near(v[0].toStop, 62.5));
+    b.data.pop_back();
+    bool threw = false;
+    try {
+        Transit::parse(b.data);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);  // a names section that is cut short is a damaged file
+}
+
+// 1000 trips, one leaving every 60 s and running 300 s along a 300 m line: the vehicles at a time are the five or so that
+// left in the last 300 s, found at any date, repeatedly and in any order of date (the index is rebuilt for each).
+void testManyTrips() {
+    constexpr int n = 1000;
+    Bytes b = feedHeader({0, 0, 300, 0}, n);
+    for (int i = 0; i < n; ++i) putTrip(b, {{i * 60, i * 60, 0}, {i * 60 + 300, i * 60 + 300, 300}});
+    const Transit t = Transit::parse(b.data);
+    for (int round = 0; round < 2; ++round) {
+        for (int date : {kMonday, kTuesday, kSaturday}) {
+            for (double s : {0.0, 29999.0, 30030.0, 59000.0, 59700.0}) {
+                const auto v = t.vehiclesAt(date, s);
+                int expected = 0;
+                for (int i = 0; i < n; ++i) expected += i * 60 <= s && s <= i * 60 + 300;
+                CHECK(static_cast<int>(v.size()) == expected);
+                for (const Vehicle& x : v) CHECK(x.east >= kEast0 - 1e-6 && x.east <= kEast0 + 300 + 1e-6);
+            }
+        }
+    }
+    CHECK(t.vehiclesAt(kMonday, 61000).empty());
+    CHECK(t.vehiclesAt(20270101, 30000).empty());  // out of the calendar's range
+}
+
+
 void testMidSegment(const Transit& t) {
     // 50 s into a 100 s leg: halfway along the eastward leg.
     auto v = t.vehiclesAt(kMonday, 28850);
@@ -144,6 +240,10 @@ int main() {
     testAfterMidnight(t);
     testServiceDays(t);
     testMalformedInput();
+    testSinglePointShape();
+    testTripWithNoStops();
+    testManyTrips();
+    testStopNames();
     if (failures) std::fprintf(stderr, "%d failures\n", failures);
     return failures ? 1 : 0;
 }

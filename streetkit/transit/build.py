@@ -31,6 +31,7 @@ class Trip:
     shape: int
     service: int
     stops: list[tuple[int, int, float]]   # arrive and depart in seconds, and metres along the shape
+    names: list[int] = field(default_factory=list)   # for each stop, an index into TransitData.stop_names (empty: none known)
 
 
 @dataclass
@@ -40,6 +41,7 @@ class TransitData:
     shapes: list[np.ndarray] = field(default_factory=list)   # (n, 2) metres east, north of the origin
     services: list[Service] = field(default_factory=list)
     trips: list[Trip] = field(default_factory=list)
+    stop_names: list[str] = field(default_factory=list)
 
 
 def cumulative(line: np.ndarray) -> np.ndarray:
@@ -85,6 +87,7 @@ class Builder:
         self.route_index: dict[str, int] = {}
         self.service_index: dict[str, int] = {}
         self.shape_index: dict[object, int | None] = {}
+        self.name_index: dict[str, int] = {}
 
     def to_local(self, lonlat: list[tuple[float, float]]) -> np.ndarray:
         e, n = self.projection.to_projected(*np.array(lonlat).T)
@@ -128,6 +131,14 @@ class Builder:
                 self.shape_index[key] = None
         return self.shape_index[key]
 
+    def stop_name(self, stop_id: str) -> int:
+        """Index of the stop's name in the file's table of names, adding it the first time."""
+        name = self.feed.stop_names.get(stop_id, "")
+        if name not in self.name_index:
+            self.name_index[name] = len(self.data.stop_names)
+            self.data.stop_names.append(name)
+        return self.name_index[name]
+
     def trip(self, trip_id: str) -> Trip | None:
         trip = self.feed.trips[trip_id]
         stops = [s for s in self.feed.stop_times.get(trip_id, []) if s[0] in self.feed.stops]
@@ -142,7 +153,7 @@ class Builder:
         if times is None:
             return None
         return Trip(self.route(trip["route_id"]), shape, self.service(trip["service_id"]),
-                    [(a, d, float(m)) for (a, d), m in zip(times, dist)])
+                    [(a, d, float(m)) for (a, d), m in zip(times, dist)], [self.stop_name(s[0]) for s in stops])
 
     def run(self) -> TransitData:
         frequent = {f["trip_id"] for f in self.feed.frequencies}
@@ -160,7 +171,7 @@ class Builder:
         """A frequencies.txt row is a trip run again every headway, from the row's start time until just before its end."""
         start, end, headway = parse_time(row["start_time"]), parse_time(row["end_time"]), int(row["headway_secs"])
         first = base.stops[0][0]
-        return [Trip(base.route, base.shape, base.service, [(a + t - first, d + t - first, m) for a, d, m in base.stops])
+        return [Trip(base.route, base.shape, base.service, [(a + t - first, d + t - first, m) for a, d, m in base.stops], base.names)
                 for t in range(start, end, headway)]
 
 
