@@ -24,17 +24,20 @@ ROOT_ATTRIBUTES = {"version": "0.6", "generator": "streetkit sanitize", "copyrig
                    "license": "https://opendatacommons.org/licenses/odbl/1-0/"}
 
 
-def _tags(el) -> dict:
-    return {t.get("k"): t.get("v") for t in el.findall("tag") if t.get("k") in KEEP_TAGS}
+def _tags(el, keep_way=None) -> dict:
+    tags = {t.get("k"): t.get("v") for t in el.findall("tag")}
+    extra = keep_way(tags) if keep_way and el.tag == "way" else {}
+    return {**{k: v for k, v in tags.items() if k in KEEP_TAGS}, **extra}
 
 
-def sanitize(paths: list[Path], out: Path, keep_node=None) -> dict:
+def sanitize(paths: list[Path], out: Path, keep_node=None, keep_way=None) -> dict:
     """Merges overlapping downloads into one file at `out`, and returns how many of each element it kept.
-    `keep_node(tags)` names the tags of a node an area's style also reads; a node it keeps any of is kept."""
+    `keep_node(tags)` and `keep_way(tags)` name the further tags an area's style reads of a node or a way; a node
+    `keep_node` keeps any of is kept."""
     nodes, ways, relations = {}, {}, {}
     for path in paths:
         for el in ET.parse(path).getroot():
-            tags = _tags(el)
+            tags = _tags(el, keep_way)
             if el.tag == "node":
                 nodes[el.get("id")] = (el.get("lat"), el.get("lon"), tags)
             elif el.tag == "way":

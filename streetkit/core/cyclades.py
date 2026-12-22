@@ -11,21 +11,25 @@ import zlib
 import numpy as np
 
 from .buildings import Builder, Look, footprint_rects, parapet, parse_length, unrotate
+from .cyclades_mills import is_windmill, windmill   # is_windmill is also the tile build's
+from .cyclades_terraces import arched, floor_of, ledge
 from .mesh import points_in_ring, signed_area
 from .terrain import BARE_ROCK, SCREE, slope_degrees, value_noise
 
 STYLES = ("", "cyclades")
 
 WHITE = [(244, 242, 236), (240, 237, 229), (247, 245, 241), (236, 234, 228)]
-ACCENT = [(234, 194, 134), (216, 138, 108), (236, 214, 184), (206, 148, 132)]   # ochre, terracotta, cream, rose
-ACCENT_IN_100 = 9
+ACCENT = [(234, 194, 134), (216, 138, 108), (236, 214, 184), (206, 148, 132),   # ochre, terracotta, cream, rose
+          (240, 206, 194), (242, 220, 160), (190, 210, 228)]                       # blush, butter, pale blue
+ACCENT_IN_100 = 15
 ROOFS = [(228, 224, 216), (214, 208, 196), (236, 233, 226), (196, 186, 170)]
 BLUE = (34, 88, 168)          # doors and shutters
 DOME = (28, 80, 170)
 CROSS = (246, 246, 242)
 SHADOW = (62, 62, 72)         # the opening of a bell wall
 PAVING = (214, 208, 196)      # lanes, steps and footways
-VILLAGE = (204, 194, 176)     # the ground between the houses
+VILLAGE = (214, 207, 192)     # the ground between the houses, mottled with what else lies there
+VILLAGE_PATCHES = [((168, 160, 148), 7.0), ((124, 136, 92), 11.0), ((190, 160, 120), 17.0)]  # stone, gardens, earth
 VILLAGE_REACH_M = 8.0
 ROAD = (150, 142, 130)         # pale, dusty tarmac
 SEA = (58, 150, 202)
@@ -60,6 +64,11 @@ def worship_spots(osm) -> list:
     return spots
 
 
+def keep_way(tags: dict) -> dict:
+    """The tags a sanitized sample keeps of a way, for this style, besides the usual ones: that it is a windmill."""
+    return {"man_made": "windmill"} if is_windmill(tags) else {}
+
+
 def is_church(tags: dict, ring_utm: np.ndarray, spots: list) -> bool:
     if tags.get("building") in WORSHIP_BUILDINGS or tags.get("amenity") == "place_of_worship":
         return True
@@ -73,8 +82,9 @@ def is_church(tags: dict, ring_utm: np.ndarray, spots: list) -> bool:
     return False
 
 
-def shape(plan, tags: dict, osm_id: str, church: bool, ground_high: float) -> None:
-    """Makes a planned building a flat-roofed block of one to three storeys standing clear of the slope behind it."""
+def shape(plan, tags: dict, osm_id: str, church: bool, ground: np.ndarray) -> float | None:
+    """Makes a planned building a flat-roofed block of one to three storeys, from the ground at its corners. On a slope
+    it is seated on a level ledge, whose floor is returned; otherwise it stands clear of what slope there is."""
     h = _hash(osm_id)
     tagged = parse_length(tags.get("height")) or 0
     levels = parse_length(tags.get("building:levels")) or 0
@@ -85,10 +95,12 @@ def shape(plan, tags: dict, osm_id: str, church: bool, ground_high: float) -> No
     elif church:
         eave = 4.4
     else:
-        eave = STOREY * (1 if h % 100 < 55 else 2) + 0.2 + (h >> 8 & 7) * 0.12
-    plan.ground = plan.ground + 0.7 * max(0.0, ground_high - plan.ground)
+        eave = STOREY * (1 if h % 100 < 55 else 2) + 0.2 + (h >> 8 & 7) * 0.22
+    floor = floor_of(ground)
+    plan.ground = floor if floor is not None else plan.ground + 0.7 * max(0.0, float(ground.max()) - plan.ground)
     plan.eave, plan.style, plan.pitch = max(2.4, eave), "flat", 0.0
     plan.rects, plan.steps, plan.towers, plan.roof = [], [], [], None
+    return floor
 
 
 def look_of(tags: dict, osm_id: str, church: bool) -> Look:
@@ -206,8 +218,7 @@ def openings(b: Builder, ring, floor_at, top_y: float, base_y: float, party, str
         if wall is door and top_y - floor >= 2.2:
             door_at = count // 2
             mid = a + along * (gap * (door_at + 0.5))
-            b.wall(mid - along * 0.55, mid + along * 0.55, floor, floor + 2.0, BLUE, push=0.04)
-            b.wall(mid - along * 0.35, mid + along * 0.35, floor + 2.0, floor + 2.3, BLUE, push=0.04)
+            arched(b, mid, along, floor, 1.15, 2.2, BLUE)
         y = top_y - STOREY + 0.9
         while y >= floor + 0.5:
             for k in range(count):
@@ -218,10 +229,63 @@ def openings(b: Builder, ring, floor_at, top_y: float, base_y: float, party, str
             y -= STOREY
 
 
-def draw(mesh, plan, tags: dict, osm_id: str, church: bool, floor_at, party, street_side) -> str:
-    """Adds one building. `floor_at(xy)` is the ground (mesh y) under a local point. Returns what its roof is."""
+def upper_room(b: Builder, plan, osm_id: str, look: Look) -> bool:
+    """A second, smaller block set back on part of a flat roof, so a row of houses is not a row of boxes."""
+    h = _hash(osm_id + "u")
+    rects = footprint_rects(plan.ring, plan.angle) if h % 100 < 34 and not plan.holes else []
+    if not rects:
+        return False
+    x0, y0, x1, y1 = max(rects, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+    if min(x1 - x0, y1 - y0) < 3.6 or max(x1 - x0, y1 - y0) < 6.0:
+        return False
+    keep = 0.4 + (h >> 8 & 3) * 0.07
+    if x1 - x0 >= y1 - y0:
+        x0, x1 = (x0, x0 + (x1 - x0) * keep) if h >> 10 & 1 else (x1 - (x1 - x0) * keep, x1)
+    else:
+        y0, y1 = (y0, y0 + (y1 - y0) * keep) if h >> 10 & 1 else (y1 - (y1 - y0) * keep, y1)
+    inner = (x0 + 0.25, y0 + 0.25, x1 - 0.25, y1 - 0.25)
+    ring = unrotate(np.array([[inner[0], inner[1]], [inner[2], inner[1]], [inner[2], inner[3]], [inner[0], inner[3]]]), plan.angle)
+    eave = plan.ground + plan.eave
+    top = eave + 2.4
+    wall = WHITE[h % len(WHITE)]
+    b.walls(ring, eave, top, wall)
+    b.flat(ring, top, look.roof)
+    for i in range(4):
+        a, c = ring[i], ring[(i + 1) % 4]
+        along = (c - a) / np.linalg.norm(c - a)
+        if i == h >> 12 & 3:
+            arched(b, (a + c) / 2, along, eave, 0.95, 1.9, BLUE)
+        else:
+            b.wall((a + c) / 2 - along * 0.32, (a + c) / 2 + along * 0.32, eave + 0.9, eave + 1.7, BLUE, push=0.03)
+    if h >> 14 & 1:
+        vault(b, inner, plan.angle, top, look)
+    return True
+
+
+def chimney(b: Builder, plan, osm_id: str, eave_y: float) -> None:
+    """A small whitewashed chimney near a corner of some flat roofs."""
+    h = _hash(osm_id + "h")
+    if h % 100 >= 34 or plan.holes:
+        return
+    corner = plan.ring[(h >> 8) % len(plan.ring)]
+    x, y = corner + (plan.ring.mean(axis=0) - corner) * 0.22
+    if not points_in_ring(np.array([x]), np.array([y]), plan.ring)[0]:
+        return
+    box(b, x, y, 0.28, 0.28, eave_y, eave_y + 0.95, WHITE[0], plan.angle)
+    box(b, x, y, 0.38, 0.38, eave_y + 0.95, eave_y + 1.1, ROOFS[3], plan.angle)
+
+
+def draw(mesh, plan, tags: dict, osm_id: str, church: bool, floor_at, party, street_side, terrace: float | None = None) -> str:
+    """Adds one building. `floor_at(xy)` is the ground (mesh y) under a local point, and `terrace` the floor of the ledge
+    it stands on, if it has one. Returns what its roof is."""
     b = Builder(mesh)
+    if is_windmill(tags):
+        windmill(b, plan.ring, plan.base, plan.ground)
+        return "windmill"
     look = look_of(tags, osm_id, church)
+    if terrace is not None:
+        ledge(b, plan.ring, terrace, floor_at, WHITE[1], PAVING, BLUE)
+        ground_at, floor_at = floor_at, lambda p: max(ground_at(p), terrace)
     eave_y = plan.ground + plan.eave
     b.walls(plan.ring, plan.base, eave_y, look.wall)
     for hole in plan.holes:
@@ -235,6 +299,8 @@ def draw(mesh, plan, tags: dict, osm_id: str, church: bool, floor_at, party, str
     if abs(signed_area(plan.ring)) > 25 and not plan.holes:
         parapet(b, plan.ring, eave_y, look, height=0.35, thick=0.22)
     if not church:
+        if not upper_room(b, plan, osm_id, look):
+            chimney(b, plan, osm_id, eave_y)
         return "flat"
     area = abs(signed_area(plan.ring))
     rects = footprint_rects(plan.ring, plan.angle)
@@ -301,4 +367,13 @@ def paint_village(colours: np.ndarray, east: np.ndarray, north: np.ndarray, ring
         if not len(cols) or not len(rows):
             continue
         window = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
-        colours[window] = VILLAGE
+        colours[window] = village_tone(east[window], north[window])
+
+
+def village_tone(east: np.ndarray, north: np.ndarray) -> np.ndarray:
+    """Pale paving broken by patches of darker stone, small gardens and bare earth."""
+    colours = np.full(east.shape + (3,), VILLAGE, np.float32)
+    for k, (rgb, scale) in enumerate(VILLAGE_PATCHES):
+        share = np.clip((value_noise(east + 300.0 * k, north - 700.0 * k, scale) - 0.6) * 5.0, 0.0, 1.0)[..., None]
+        colours = colours * (1 - share) + np.array(rgb, np.float32) * share
+    return np.clip(np.rint(colours * (0.95 + 0.1 * value_noise(east, north, 2.5))[..., None]), 0, 255).astype(np.uint8)

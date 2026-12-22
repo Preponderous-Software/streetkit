@@ -14,15 +14,15 @@ OVERPASS = ("https://overpass.private.coffee/api/interpreter", "https://overpass
 
 
 class OverpassStreetNames:
-    def __init__(self, http: HttpClient, hosts: tuple = OVERPASS):
-        self._http, self._hosts = http, hosts
+    def __init__(self, http: HttpClient, hosts: tuple = OVERPASS, roads: tuple = ROADS):
+        self._http, self._hosts, self._roads = http, hosts, roads
 
     def rows(self, area: Area) -> tuple[list, str]:
         """((way id, name) for each named road in the area, the host that answered)."""
         w, s, e, n = area.bounds()
         lon0, lat0 = area.projection.to_lonlat(w, s)
         lon1, lat1 = area.projection.to_lonlat(e, n)
-        roads = "|".join(ROADS)
+        roads = "|".join(self._roads)
         query = (f'[out:json][timeout:60];way["highway"~"^({roads})(_link)?$"]["name"]'
                  f"({lat0:.5f},{lon0:.5f},{lat1:.5f},{lon1:.5f});out tags;")
         body = urllib.parse.urlencode({"data": query}).encode()
