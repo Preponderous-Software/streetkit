@@ -35,6 +35,9 @@ Collins.
   by noise and height, the same in every tile), and OSM `natural=bare_rock`, `scree` and `cliff` are painted as rock
   (docs/MOUNTAINS.md). Trails become dirt lines by kind and `sac_scale`, and trees default to conifers. Without it,
   nothing changes.
+- **Eras.** With `"eras"` (a name and a lidar survey each), the area is built once per survey, with the buildings and
+  heights that survey saw, and a list of what was built, torn down or changed between them; the C++ switches eras and
+  can mark the changes (docs/ERAS.md). Without it, nothing changes.
 - **Detailed roads.** With `"roads": "detailed"`, roads get lanes, centre and edge lines, zebra crossings, stop lines,
   pavements with kerbs, junction polygons and bridges, from their OSM tags (docs/ROADS.md).
 - **Tiles.** A grid of squares in the area's own UTM zone (taken from its centre, or "epsg" in `area.json`), each tile

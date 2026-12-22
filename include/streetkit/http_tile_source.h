@@ -24,8 +24,8 @@ public:
     std::string urlOf(Blob kind, const std::string& hash) const { return base_ + "/" + pathOf(kind, hash); }
 
     Fetch request(Blob kind, const std::string& hash, std::vector<char>& bytes, std::string* error = nullptr) override {
-        if (kind != Blob::Root && !isContentHash(hash)) {
-            if (error) *error = "not a content hash: " + hash;
+        if (!isSafeName(kind, hash)) {
+            if (error) *error = "not a safe file name: " + hash;
             return Fetch::Failed;
         }
         return transport_.get(urlOf(kind, hash), bytes, error);

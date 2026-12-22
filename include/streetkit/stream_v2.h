@@ -67,15 +67,15 @@ public:
     static constexpr int kTransitionTiles = 8;
 
     StreamV2(StrataEngine* engine, const v2::RootManifest& root, TileKey origin, LodStreamConfig config, v2::TileSource& source)
-        : engine_(engine), root_(root), tree_(root), origin_(origin), config_(config), source_(source) {
+        : engine_(engine), root_(&root), tree_(root), origin_(origin), config_(config), source_(source) {
         for (int i = 0; i < 256; ++i) linear_[i] = std::pow(static_cast<float>(i) / 255.0f, 2.2f);
     }
 
-    double east(float x) const { return origin_.ix * root_.tileSize + x; }
-    double north(float z) const { return (origin_.iy + 1) * root_.tileSize - z; }
-    float offsetX(const v2::TileId& id) const { return static_cast<float>(id.ix * sizeAt(id.level) - origin_.ix * root_.tileSize); }
+    double east(float x) const { return origin_.ix * root_->tileSize + x; }
+    double north(float z) const { return (origin_.iy + 1) * root_->tileSize - z; }
+    float offsetX(const v2::TileId& id) const { return static_cast<float>(id.ix * sizeAt(id.level) - origin_.ix * root_->tileSize); }
     float offsetZ(const v2::TileId& id) const {
-        return static_cast<float>((origin_.iy + 1) * root_.tileSize - (id.iy + 1) * sizeAt(id.level));
+        return static_cast<float>((origin_.iy + 1) * root_->tileSize - (id.iy + 1) * sizeAt(id.level));
     }
 
     // How fine the view is: the screen-space error in pixels a tile may show before it is refined. Takes effect on the next update().
@@ -129,6 +129,24 @@ public:
         const int finished = uploadTiles(plan, begun, budgetMs);
         if (finished > 0) apply(v2::planLod(tree_, view_, readySet()));   // the new tiles may complete a cut at once
         return !failed_;
+    }
+
+    // Shows another era of the same set (eras.h, docs/ERAS.md): `root` is that era's root manifest, which must outlive the stream and
+    // describe the same grid. Every tile held is dropped and the plan starts again from the top tile. A tile that did not change is
+    // the same file in both eras, so a source that caches by hash (the browser's cache, a CDN) serves it again without a download.
+    void switchEra(const v2::RootManifest& root) {
+        if (pending_) abandon();
+        for (auto& entry : resident_) release(entry.second);
+        resident_.clear();
+        requested_.clear();
+        arrived_.clear();
+        failedTiles_.clear();
+        failedSubtrees_.clear();
+        drawn_.clear();
+        trees_.clear();
+        waiting_ = 0;
+        root_ = &root;
+        tree_ = v2::TileTree(root);
     }
 
     // Everything GPU-side is gone (the context was lost): resident tiles are uploaded again as the plan asks.
@@ -212,7 +230,7 @@ private:
         bool visible = true;
     };
 
-    double sizeAt(int level) const { return root_.tileSize * std::ldexp(1.0, level); }
+    double sizeAt(int level) const { return root_->tileSize * std::ldexp(1.0, level); }
 
     v2::LodView viewAt(float x, float y, float z) const {
         v2::LodView v;
@@ -237,7 +255,7 @@ private:
 
     const Resident* finestAt(float x, float z) const {
         const double e = east(x), n = north(z);
-        for (int level = 0; level < root_.levels; ++level) {
+        for (int level = 0; level < root_->levels; ++level) {
             const double size = sizeAt(level);
             const auto found = resident_.find({level, static_cast<int>(std::floor(e / size)), static_cast<int>(std::floor(n / size))});
             if (found != resident_.end()) return &found->second;
@@ -298,7 +316,7 @@ private:
         std::set<v2::TileId> keep(plan.cut.begin(), plan.cut.end());
         keep.insert(draw.begin(), draw.end());
         for (const v2::TileId& leaf : plan.cut) {
-            for (v2::TileId at = leaf; at.level + 1 < root_.levels;) {
+            for (v2::TileId at = leaf; at.level + 1 < root_->levels;) {
                 at = at.parent();
                 if (resident_.count(at) && hasDrawnAncestorOrSelf(at, draw)) keep.insert(at);
             }
@@ -309,7 +327,7 @@ private:
     bool hasDrawnAncestorOrSelf(v2::TileId at, const std::set<v2::TileId>& draw) const {
         for (;; at = at.parent()) {
             if (draw.count(at)) return true;
-            if (at.level + 1 >= root_.levels) return false;
+            if (at.level + 1 >= root_->levels) return false;
         }
     }
 
@@ -556,7 +574,7 @@ private:
 
     // The lamps along the streets within the tile, not on a building.
     std::vector<Lamp> lampsOf(const Resident& r) const {
-        const double size = root_.tileSize;
+        const double size = root_->tileSize;
         const LampArea area{r.id.ix * size, r.id.iy * size, (r.id.ix + 1) * size, (r.id.iy + 1) * size};
         std::vector<Lamp> out = placeLamps(streets_, area, kMostLampsPerTile);
         out.erase(std::remove_if(out.begin(), out.end(), [&](const Lamp& l) {
@@ -568,7 +586,7 @@ private:
     // The pools of those lamps.
     GlowMesh poolsOf(const Resident& r) const {
         GlowMesh pools;
-        const double size = root_.tileSize;
+        const double size = root_->tileSize;
         const float ox = offsetX(r.id), oz = offsetZ(r.id);
         const auto ground = [&](float x, float z) { return r.tile.heightAt(std::clamp(x - ox, 0.0f, static_cast<float>(size)), std::clamp(z - oz, 0.0f, static_cast<float>(size))); };
         for (const Lamp& lamp : r.lamps) addPool(pools, static_cast<float>(lamp.east - east(0)), static_cast<float>(north(0) - lamp.north), ground);
@@ -612,7 +630,7 @@ private:
     }
 
     StrataEngine* engine_;
-    const v2::RootManifest& root_;
+    const v2::RootManifest* root_;
     v2::TileTree tree_;
     TileKey origin_;
     LodStreamConfig config_;

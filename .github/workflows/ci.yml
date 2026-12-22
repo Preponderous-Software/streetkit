@@ -26,6 +26,10 @@ jobs:
         run: uv run --python 3.12 python -m streetkit.tiles_v2 build/fixture build/fixture_v2 --subtree-levels 2   # two, so that the fixture has deeper subtrees
       - name: Fixture tiles, format v2 with zstd
         run: uv run --python 3.12 python -m streetkit.tiles_v2 build/fixture build/fixture_v2z --subtree-levels 2 --compression zstd
+      - name: Fixture tiles, eras (two surveys of one place, format v2)
+        run: |
+          uv run --python 3.12 python tests/make_eras_fixture.py build/fixture_eras
+          uv run --python 3.12 python -m streetkit.tiles_v2 build/fixture_eras build/fixture_eras_v2 --subtree-levels 2
       - name: Headless GL (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
