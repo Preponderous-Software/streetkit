@@ -8,6 +8,14 @@ It was taken out of [Old Town Walk](https://github.com/dmccoystephenson/old-town
 the city features came from [Ponderosa](https://github.com/Preponderous-Software/ponderosa), which maps all of Fort
 Collins.
 
+| | |
+|---|---|
+| ![Old Town Square at night in the holiday season: a decorated tree, wrapped street trees and lit eaves](docs/images/hero-holiday-lights.jpg) | ![A Transfort bus on its real timetable on Mountain Avenue](docs/images/hero-bus.jpg) |
+| ![The Flatirons above Boulder: sandstone slabs from lidar, conifers and trails](docs/images/hero-flatirons.jpg) | ![Garden of the Gods: red sandstone fins on dry foothills grassland](docs/images/hero-garden-of-the-gods.jpg) |
+
+_Old Town Fort Collins at Christmas, a bus on its timetable, the Flatirons and Garden of the Gods: all built from
+OpenStreetMap, USGS elevation and USGS lidar._
+
 ## What it does
 
 - **Data, offline.** `streetkit fetch` downloads OpenStreetMap and the USGS 3DEP elevation for an area, and
@@ -49,6 +57,17 @@ Collins.
   and drop their leaves and the grass dries; a weather (clear, overcast, rain, snow, fog, by the date's odds or chosen)
   whitens ground and roofs, dims the sun, brings the haze in, and drops rain or snow around the viewer. No weather
   service is asked; the same date has the same sky. `Stream::setConditions` paints, `WeatherView` draws.
+
+  | Autumn | Winter | Snow at night |
+  |---|---|---|
+  | ![Autumn street trees](docs/images/weather-autumn.jpg) | ![Bare winter trees](docs/images/weather-winter-bare.jpg) | ![Snow falling under the street lamps](docs/images/weather-snow-night.jpg) |
+
+- **Christmas lights.** `holiday_lights.h`: from late November to early January, at dusk and night, warm-white bulb
+  strings along the eaves near a town centre, wraps up the street trees and a decorated tree with a star, all batched
+  into one mesh a tile.
+
+  ![A street in the holiday season: wrapped trees and lit eaves on a snowy night](docs/images/holiday-street.jpg)
+
 - **An app layer.** `include/streetkit/app/` (`namespace streetkit::app`): what a game's app shell shares with the next
   one. Scripted input for tests (`script.h`), the controller (`gamepad.h`, `gamepad_sdl.h`), text size and wrapping
   (`ui_metrics.h`), the saved view settings every game has (`view_settings.h`), the tile reader thread

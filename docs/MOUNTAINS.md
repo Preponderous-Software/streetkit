@@ -3,6 +3,10 @@
 `"terrain": "mountain"` in `area.json` turns on what a hillside needs and a town does not. Without it nothing here
 runs, so a town's tiles are unchanged byte for byte.
 
+| Before (a town's ground and trees) | With `"terrain": "mountain"` |
+|---|---|
+| ![The Flatirons as a green hill with round trees](images/mountains-flatirons-before.jpg) | ![The Flatirons with sandstone slabs, bedding, conifers and trails](images/mountains-flatirons-after.jpg) |
+
 ## Rock
 
 - **By slope** (`streetkit/core/terrain.py`). The slope of each terrain sample comes from the heights around it. Below
@@ -57,3 +61,10 @@ is independent of `"terrain"`; Garden of the Gods uses both. The default ground 
 
 A conifer lower than 6 m (`kJuniperHeight` in `tree_items.h`) draws as a juniper: four grey-green clumps from the
 ground up, about as wide as it is tall, with no trunk. Taller conifers keep the spruce/ponderosa stack of boughs.
+
+| Lawn (default) | `"ground": "dry"` |
+|---|---|
+| ![Garden of the Gods on lawn-green ground](images/mountains-gotg-lawn.jpg) | ![Garden of the Gods on tan foothills grass](images/mountains-gotg-dry.jpg) |
+
+![Juniper mounds and a few ponderosa below North Gateway Rock](images/mountains-junipers.jpg)
+
