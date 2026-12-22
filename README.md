@@ -21,7 +21,8 @@ Collins.
   are to the survey.
 - **Walls and colours.** Windows by storey, shop fronts on commercial streets, parapets and cornices. Roof colours can
   be sampled from aerial imagery (`streetkit roofs`), one colour a building, with the imagery itself never kept.
-- **Trees** from the lidar, at their measured height and crown width.
+- **Trees** from the lidar, at their measured height and crown width. A tree is a ball of leaves, or a cone when OSM's
+  `leaf_type` says needles or the area is a mountain (docs/MOUNTAINS.md).
 - **Whole cities.** An area can name an OpenStreetMap boundary instead of a square: its tiles are the ones within a
   margin of it, its map comes from a dated regional `.osm.pbf` extract (the `city` extra), its elevation is fetched
   in 5 km pieces and joined, and its raw data is pinned by URL and hash in `city/SOURCES.json` instead of committed.
@@ -30,6 +31,10 @@ Collins.
   wherever it saw anything, and pinned by hash with the rest of its raw data.
 - **An overview.** With `overview_cell_m`, the whole area is also written at low resolution, and the C++ draws it as
   Strata's terrain under the tiles, so flight sees land all the way to the horizon.
+- **Mountains.** With `"terrain": "mountain"`, ground steeper than about 30 degrees turns to sandstone (varied a little
+  by noise and height, the same in every tile), and OSM `natural=bare_rock`, `scree` and `cliff` are painted as rock
+  (docs/MOUNTAINS.md). Trails become dirt lines by kind and `sac_scale`, and trees default to conifers. Without it,
+  nothing changes.
 - **Detailed roads.** With `"roads": "detailed"`, roads get lanes, centre and edge lines, zebra crossings, stop lines,
   pavements with kerbs, junction polygons and bridges, from their OSM tags (docs/ROADS.md).
 - **Tiles.** A grid of squares in the area's own UTM zone (taken from its centre, or "epsg" in `area.json`), each tile
@@ -50,7 +55,7 @@ A game keeps its area and data and calls streetkit for the rest.
 my-game/
   area.json        # {"name", "centre_lat", "centre_lon", "tile_size_m", "tiles_across", "cell_m"}, and optionally
                    # "overview_cell_m", "lidar_survey", "roofs" ("grid", the default, or "planes"), "roads",
-                   # "marking_style", or for a city "boundary_relation", "margin_m", "osm_extract"
+                   # "marking_style", "terrain", or for a city "boundary_relation", "margin_m", "osm_extract"
   data/raw/        # what `streetkit fetch | sanitize | lidar | roofs` write, committed with SOURCES.json
   data/landmarks.csv, data/building-overrides.csv   # optional
 ```

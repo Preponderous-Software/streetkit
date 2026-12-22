@@ -11,6 +11,7 @@ from typing import Callable
 import numpy as np
 
 from ..ports.projection import Projection
+from .terrain import GROUNDS, TERRAINS
 
 
 def utm_epsg(lon: float, lat: float) -> int:
@@ -43,6 +44,8 @@ class Area:
     lidar: str = "usgs"                   # which point-cloud source: "usgs" or "ahn"
     roads: str = ""                       # "detailed" draws lanes, paint, kerbs, crossings, junctions and bridges
     marking_style: str = ""               # "us" or "eu" centre-line paint; empty picks by where the area is
+    terrain: str = ""                     # "mountain" turns steep ground and mapped rock to stone (core/terrain.py)
+    ground: str = ""                      # "dry" grows tan foothills grass instead of lawn green (core/terrain.py)
     projection: Projection | None = field(default=None, compare=False, repr=False)   # set by the composition root
 
     def __post_init__(self):
@@ -58,9 +61,14 @@ class Area:
                    float(d.get("margin_m", 0)), d.get("osm_extract", ""), epsg=int(d.get("epsg", 0)),
                    roofs=d.get("roofs", "grid"), osm_block_m=float(d.get("osm_block_m", 1000.0)),
                    elevation=d.get("elevation", "3dep"), lidar=d.get("lidar", "usgs"),
-                   roads=d.get("roads", ""), marking_style=d.get("marking_style", ""))
+                   roads=d.get("roads", ""), marking_style=d.get("marking_style", ""), terrain=d.get("terrain", ""),
+                   ground=d.get("ground", ""))
         if area.roofs not in ROOF_SOURCES:
             raise ValueError(f'"roofs" is one of {ROOF_SOURCES}, not {area.roofs!r}')
+        if area.terrain not in TERRAINS:
+            raise ValueError(f'"terrain" is one of {TERRAINS}, not {area.terrain!r}')
+        if area.ground not in GROUNDS:
+            raise ValueError(f'"ground" is one of {GROUNDS}, not {area.ground!r}')
         return area.projected_by(projection_for(area.epsg)) if projection_for else area
 
     def projected_by(self, projection: Projection) -> "Area":

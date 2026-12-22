@@ -90,7 +90,8 @@ def read_tile(path: Path) -> TileData:
     for _ in range(footprint_count):
         (points,) = cursor.unpack(struct.Struct("<i"))
         footprints.append(cursor.take("<f4", points * 2).reshape(points, 2))
-    trees = cursor.take("<f4", tree_count * 8).reshape(tree_count, 8)
+    trees = cursor.take("<f4", tree_count * 8).reshape(tree_count, 8).copy()
+    trees[:, 4] = np.abs(trees[:, 4])   # a conifer's crown is stored negative; the exporters draw one shape
     return TileData(ix, iy, size, cell, samples, heights, colours, meshes, footprints, trees)
 
 

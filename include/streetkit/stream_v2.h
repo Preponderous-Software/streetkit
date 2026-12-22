@@ -32,6 +32,7 @@
 #include "tile.h"
 #include "tile_source.h"
 #include "tile_upload.h"
+#include "tree_items.h"
 #include "walker.h"
 
 namespace streetkit {
@@ -594,11 +595,7 @@ private:
     void addTreeItems(Resident& r) const {
         const float ox = offsetX(r.id), oz = offsetZ(r.id);
         for (const Tree& t : r.tile.trees) {
-            const float trunk = t.height * 0.45f, crown = t.height * 0.7f;
-            r.trees.push_back({STRATA_PRIMITIVE_CYLINDER, {t.x + ox, t.y + trunk * 0.5f, t.z + oz},
-                               {kTrunkRadius, trunk * 0.5f, kTrunkRadius}, {0.105f, 0.065f, 0.034f, 1}});
-            r.trees.push_back({STRATA_PRIMITIVE_SPHERE, {t.x + ox, t.y + t.height - crown * 0.5f, t.z + oz},
-                               {t.crown * 2, crown, t.crown * 2}, {t.r, t.g, t.b, 1}});
+            appendTreeItems(t, ox, oz, r.trees);
         }
     }
 

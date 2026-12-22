@@ -7,10 +7,16 @@ import math
 
 import numpy as np
 
+from .mesh import clean_ring, points_in_ring, signed_area
+from .terrain import lattice_noise
+
 MIN_HEIGHT = 4.0       # metres; lower than this is a shrub
 LEAFY = 0.3            # share of split returns that says leaves
 SPACING = 0.22         # a treetop clears this share of its height of any higher one, so one crown is one tree
 MAPPED_REACH = 3.0     # a mapped tree takes the highest canopy within this many metres
+CONIFER_CROWN = 0.15   # a conifer's crown is a narrow cone: its radius is at most this share of its height
+WOOD_TAGS = (("natural", "wood"), ("landuse", "forest"))
+LEAF_CLASSES = {"needleleaved": 1, "coniferous": 1, "broadleaved": 0, "deciduous": 0, "mixed": 2}   # 2: both, by position
 
 
 def window_max(h: np.ndarray, radius: int) -> np.ndarray:
@@ -85,3 +91,31 @@ def mapped_height(lidar, east: float, north: float) -> float | None:
     h = np.where(lidar.leafy[win] >= LEAFY, lidar.height[win], 0)
     top = float(h.max()) if h.size else 0.0
     return top if top >= MIN_HEIGHT else None
+
+
+def leaf_class(tags: dict) -> int | None:
+    """0 broadleaf, 1 conifer, 2 mixed from OSM's leaf_type (or the older wood) tag; None when it says nothing."""
+    return LEAF_CLASSES.get(tags.get("leaf_type") or tags.get("wood", ""))
+
+
+class Stands:
+    """Which trees are conifers: from the leaf_type of the mapped wood they stand in (the smallest wood that says), else
+    `default_conifer`. A mixed wood is half and half, decided by where each tree stands."""
+
+    def __init__(self, osm, default_conifer: bool):
+        self.default = int(default_conifer)
+        stands = [(abs(signed_area(clean_ring(ring))), clean_ring(ring), leaf_class(f.tags)) for f in osm.areas
+                  if any(f.tags.get(k) == v for k, v in WOOD_TAGS) and leaf_class(f.tags) is not None for ring in f.rings]
+        self.stands = sorted((s for s in stands if len(s[1]) >= 3), key=lambda s: -s[0])   # the smallest paints last
+
+    def conifers(self, east: np.ndarray, north: np.ndarray, own: list | None = None) -> np.ndarray:
+        """For each point, whether its tree is a conifer. `own` has the leaf class of each tree that is mapped with one."""
+        east, north = np.asarray(east, float), np.asarray(north, float)
+        kind = np.full(len(east), self.default)
+        for _, ring, leaf in self.stands:
+            kind[points_in_ring(east, north, ring)] = leaf
+        for i, leaf in enumerate(own or ()):
+            if leaf is not None:
+                kind[i] = leaf
+        mixed = lattice_noise(np.floor(east), np.floor(north)) < 0.5
+        return (kind == 1) | ((kind == 2) & mixed)

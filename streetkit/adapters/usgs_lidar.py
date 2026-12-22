@@ -1,6 +1,6 @@
 """USGS 3DEP airborne lidar, from the USGS open-data bucket.
 
-The fetch picks the newest survey covering the area (or the one area.json names as "lidar_survey"), walks its
+The fetch picks the newest survey that has points over the area (or the one area.json names as "lidar_survey"), walks its
 Entwine Point Tile index, downloads every point tile over the area (cached, never committed), and grids the points to
 one-metre cells in the area's CRS (see core/lidar.py for the grid). Needs the `lidar` group (laspy).
 """
@@ -94,8 +94,8 @@ class UsgsLidar:
     def _get(self, url: str) -> bytes:
         return self._http.get(url, timeout=LIDAR_TIMEOUT)
 
-    def find_survey(self, lon: float, lat: float) -> str:
-        """The name of the newest USGS survey on the open bucket that covers a point, from the bucket's index of
+    def surveys_covering(self, lon: float, lat: float) -> list[str]:
+        """The names of the USGS surveys on the open bucket that cover a point, newest first, from the bucket's index of
         survey boundaries. A name ends in the year it was flown, then the year it was published."""
         found = []
         for f in json.loads(self._get(SURVEYS))["features"]:
@@ -105,7 +105,11 @@ class UsgsLidar:
                 found.append((_year(f["properties"]["name"]), f["properties"]["name"]))
         if not found:
             raise RuntimeError(f"no USGS lidar survey on the open bucket covers {lat:.4f}, {lon:.4f}")
-        return max(found)[1]
+        return [name for _, name in sorted(found, reverse=True)]
+
+    def find_survey(self, lon: float, lat: float) -> str:
+        """The name of the newest USGS survey on the open bucket that covers a point."""
+        return self.surveys_covering(lon, lat)[0]
 
     def _nodes(self, bucket: str, boxes: list) -> list[str]:
         """Every point tile of the survey's index that overlaps any of the Web Mercator boxes."""
@@ -158,17 +162,33 @@ class UsgsLidar:
         with cf.ThreadPoolExecutor(workers) as pool:
             return list(pool.map(one, keys))
 
-    def fetch(self, area: Area, raw: Path, cache: Path, survey: str | None = None) -> tuple[Path, str]:
-        """Grids the area's lidar into raw/lidar-ndsm.tif. `survey` names one (area.json's "lidar_survey"); without
-        it, the newest survey covering the area's centre is used. Returns the file and the survey's index URL."""
-        survey = survey or self.find_survey(area.centre_lon, area.centre_lat)
+    def _grid_survey(self, area: Area, survey: str, cache: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The area's height, leafiness and where-seen grids from one survey. All empty when it has no points there."""
         bucket = f"{BUCKETS}{survey}/"
         bounds = grid_bounds(area)
         keys = self._nodes(bucket, [_web_box(bounds, area.epsg)])
-        height, leafy, _ = grid_files(self._download(bucket, keys, cache / survey), bounds, area.epsg, EPT_EPSG, NOISE)
+        return grid_files(self._download(bucket, keys, cache / survey), bounds, area.epsg, EPT_EPSG, NOISE)
+
+    def fetch(self, area: Area, raw: Path, cache: Path, survey: str | None = None,
+              say=lambda text: print(text, flush=True)) -> tuple[Path, str]:
+        """Grids the area's lidar into raw/lidar-ndsm.tif. `survey` names one (area.json's "lidar_survey") and is used
+        as given. Without it the surveys covering the area's centre are tried newest first, and the first that has any
+        points over the area is used: a newer survey's polygon can cover ground it never flew. Returns the file and the
+        survey's index URL."""
+        explicit = survey is not None
+        candidates = [survey] if explicit else self.surveys_covering(area.centre_lon, area.centre_lat)
+        for name in candidates:
+            height, leafy, seen = self._grid_survey(area, name, cache)
+            if seen.any():
+                break
+            say(f"lidar survey {name} has no points over the area" + ("" if explicit else ", trying the next"))
+        else:
+            if not explicit:
+                raise RuntimeError(f"none of the surveys covering the area has points there: {candidates}")
+        say(f"lidar survey used: {name}")
         path = raw / FILE
-        write(path, bounds, height, leafy)
-        return path, bucket + "ept.json"
+        write(path, grid_bounds(area), height, leafy)
+        return path, f"{BUCKETS}{name}/ept.json"
 
     def building_points(self, footprints: list, epsg: int, survey: str, cache: Path) -> tuple[RoofPoints, str]:
         """The roof points (core/roof_points.py) over building footprints in the CRS `epsg`, from the named survey.
