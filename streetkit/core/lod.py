@@ -269,7 +269,7 @@ def paint_ribbons(colours: np.ndarray, ribbons: MeshData, cell: float) -> None:
 
 def thin_trees(trees: np.ndarray, level: int) -> np.ndarray:
     """Level 1: trees of at least 6 m. Level 2: one tree for each 8 m square, as tall as the tallest and as wide as the
-    crowns together. Above: none, the ground colour carries the woods."""
+    crowns together, a cone if most of its trees are conifers. Above: none, the ground colour carries the woods."""
     if level > LAST_TREE_LEVEL or len(trees) == 0:
         return trees[:0]
     if level == 1:
@@ -284,6 +284,9 @@ def thin_trees(trees: np.ndarray, level: int) -> np.ndarray:
     crown_sq = np.zeros(len(count))
     np.add.at(crown_sq, group, trees[:, 4].astype(np.float64) ** 2)
     mean[:, 4] = np.minimum(np.sqrt(crown_sq), TREE_CLUSTER * 0.75)
+    conifers = np.zeros(len(count))
+    np.add.at(conifers, group, (trees[:, 4] < 0).astype(np.float64))
+    mean[conifers * 2 > count, 4] *= -1   # a conifer's crown is negative: a cluster is one when most of its trees are
     return mean.astype(np.float32)
 
 

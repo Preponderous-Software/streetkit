@@ -20,6 +20,7 @@
 #include "strata/strata.h"
 #include "terrain_mesh.h"
 #include "tile.h"
+#include "tree_items.h"
 #include "walker.h"
 
 namespace streetkit {
@@ -504,11 +505,7 @@ private:
         l.treeBegin = trees_.size();
         trees_.reserve(trees_.size() + l.tile.trees.size() * 2);
         for (const Tree& t : l.tile.trees) {
-            const float trunk = t.height * 0.45f, crown = t.height * 0.7f;
-            trees_.push_back({STRATA_PRIMITIVE_CYLINDER, {t.x + ox, t.y + trunk * 0.5f, t.z + oz},
-                              {kTrunkRadius, trunk * 0.5f, kTrunkRadius}, {0.105f, 0.065f, 0.034f, 1}});
-            trees_.push_back({STRATA_PRIMITIVE_SPHERE, {t.x + ox, t.y + t.height - crown * 0.5f, t.z + oz},
-                              {t.crown * 2, crown, t.crown * 2}, {t.r, t.g, t.b, 1}});   // a sphere is 1 across
+            appendTreeItems(t, ox, oz, trees_);
         }
         l.treeCount = trees_.size() - l.treeBegin;
         times_.trees += msSince(t0);

@@ -32,7 +32,7 @@ def build_all(area: Area, osm: OsmData, dem, sink: TileSink, streets: list = (),
     stats = {}
     tiles, datum = build_tiles(area, osm, dem, lidar, roof_colours, stats, overrides, roof_points)
     say(f"planned {sum(len(t.footprints) for t in tiles.values())} buildings in {len(tiles)} tiles")
-    painted = painted_areas(osm)
+    painted = painted_areas(osm, area.terrain)
     _shared.update(sink=sink, area=area, tiles=tiles, painted=painted, dem=dem, datum=datum, resume=resume)
     keys = sorted(tiles)[::sample]
     # Forked workers share the parsed data; there is no fork on Windows, and a small area does not need it.

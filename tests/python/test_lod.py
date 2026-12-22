@@ -74,6 +74,16 @@ def test_trees_thin_into_clusters_and_then_vanish():
     assert len(lod.thin_trees(trees, 3)) == 0
 
 
+def test_a_far_cluster_is_a_cone_when_most_of_its_trees_are_conifers():
+    def tree(x, crown):
+        return [x, 0.0, 1.0, 10.0, crown, 0.3, 0.4, 0.2]
+    mostly = np.array([tree(1, -2.0), tree(2, -2.0), tree(3, 2.0), tree(40, 2.0)], np.float32)   # two cones of three, one ball alone
+    clusters = lod.thin_trees(mostly, 2)
+    assert clusters[0, 4] < 0 and clusters[1, 4] > 0 and abs(clusters[0, 4]) == pytest.approx(np.sqrt(12), abs=1e-3)
+    half = np.array([tree(1, -2.0), tree(2, 2.0)], np.float32)                                    # a tie is round
+    assert lod.thin_trees(half, 2)[0, 4] > 0
+
+
 def test_the_coarser_ground_is_every_other_sample_and_exact_on_a_slope(monkeypatch):
     monkeypatch.setattr(lod, "COARSE_TERRAIN_LEVEL", 99)   # the full count at every level
     below = {}

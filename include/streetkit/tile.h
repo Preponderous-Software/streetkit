@@ -2,6 +2,7 @@
 // (format v2, docs/TILES-v2.md). Little-endian. No GPU here.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -29,8 +30,12 @@ struct Footprint {
     std::vector<float> xz;  // tile-local, closed implicitly
 };
 
+// A tree's crown is a width and a shape in one number: a conifer's is stored negative, so an older reader that takes it
+// for a width still draws a tree of that width, and tiles written before shapes existed are all broadleaf.
 struct Tree {
     float x, y, z, height, crown, r, g, b;
+    bool conifer() const { return crown < 0; }
+    float crownRadius() const { return std::fabs(crown); }
 };
 
 // What a tile draws as the mesh kinds the files use: 0 buildings, 1 roads, 2 paths, and in format v2 3, the skirt.

@@ -14,6 +14,7 @@ projection library; it gets what it needs through ports, and `cli.py` chooses th
    |  context  trees  streets  lidar (grid)  roofs  |
    |  roads (lanes, paint, junctions, bridges)      |
    |  tiles (planning, overview)  lod  tile_tree    |
+   |  terrain (rock, mountains)  trails             |
    |  accuracy                                      |
    +-----------------------+------------------------+
                            |  depends only on
@@ -58,9 +59,11 @@ Examples: Dutch AHN lidar is a second `PointCloudSource` that writes the same nD
 ## Choosing sources
 
 `area.json` picks them: `"elevation"` is `3dep` (default), `copernicus` or `ahn`, and `"lidar"` is `usgs` (default) or
-`ahn` (`"lidar_survey": "AHN5"` for the newer edition). `cli.py` holds the two registries. Every elevation fetcher
+`ahn` (`"lidar_survey": "AHN5"` for the newer edition). Without a `"lidar_survey"` the USGS fetch tries the surveys that
+cover the area's centre newest first and takes the first with points over the area (a survey's outline can cover ground it
+never flew), and says which it used. `cli.py` holds the two registries. Every elevation fetcher
 writes a GeoTIFF in the area's CRS and cell size, so the reader and the build are the same for all of them. Cities
-(`boundary_relation`) are USGS-only for now. `"osm_block_m"` narrows the OSM API calls for dense towns (default 1000).
+(`boundary_relation`) are USGS-only for now. `"terrain": "mountain"` switches on the mountain rendering of [MOUNTAINS.md](MOUNTAINS.md). `"osm_block_m"` narrows the OSM API calls for dense towns (default 1000).
 [BENCHMARK.md](BENCHMARK.md) measures a Dutch world against 3DBAG.
 
 ## Old import paths

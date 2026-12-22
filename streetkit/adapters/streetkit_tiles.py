@@ -10,7 +10,7 @@ tile is; the viewer adds the offset when it loads one. Heights are metres above 
     colors   := samples^2 sRGB bytes * 3, padded to 4 bytes
     mesh     := u32 kind  i32 vertices indices  xyz f32  normal i8[3]+pad  colour u8[3]+pad  index u16 or u32, padded
     footprint:= i32 points  x z f32
-    tree     := x y z height crown r g b, f32
+    tree     := x y z height crown r g b, f32     a conifer's crown is written negative
 
 Indices are u16 when the mesh has fewer than 65536 vertices. Ponderosa wrote the same layout as "PDRTILE1", which
 the reader also accepts.
@@ -73,9 +73,11 @@ def write_tile(path: Path, area: Area, tile: Tile, painted: list, dem, datum: fl
         for ring in tile.footprints:
             f.write(struct.pack("<i", len(ring)))
             f.write(np.column_stack((ring[:, 0] - tw, tn - ring[:, 1])).astype(np.float32).tobytes())
-        for east, north, height, rgb, *crown in tile.trees:
+        for east, north, height, rgb, *shape in tile.trees:
             y = float(dem.height(east, north)) - datum
-            radius = crown[0] if crown else height * 0.32
+            radius = shape[0] if shape else height * 0.32
+            if len(shape) > 1 and shape[1]:
+                radius = -radius   # a conifer: the sign is the shape (include/streetkit/tile.h)
             f.write(TREE.pack(east - tw, y, tn - north, height, radius, *[(c / 255) ** 2.2 for c in rgb]))
 
 

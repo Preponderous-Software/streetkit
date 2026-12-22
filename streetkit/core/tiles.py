@@ -18,10 +18,12 @@ import numpy as np
 from .area import Area, tile_north_west, tile_of
 from .buildings import colours, draw, parse_length, pick, plan_building
 from .context import BuildingContext, Grid
-from .trees import mapped_height, treetops
+from .trees import CONIFER_CROWN, Stands, leaf_class, mapped_height, treetops
 from .mesh import Mesh, clean_ring, points_in_ring, ribbon_quads, signed_area
 from .osm_model import OsmData
 from .roof_planes import with_plane_roof
+from .terrain import BARE_ROCK, OSM_ROCK, SCREE, cliff_ring, despike, ground_colours, paint_slopes
+from .trails import TRAIL_HIGHWAYS, trail_style
 from .roads import ASPHALT, CONCRETE, ROAD_WIDTHS, draw_roads, is_detailed_way, marking_style
 
 KINDS = {"buildings": 0, "roads": 1, "paths": 2}
@@ -79,9 +81,8 @@ def build_overview(area: Area, osm: OsmData, painted: list, dem, datum: float) -
     pad = np.pad(lowest, 1, mode="edge")
     heights = np.minimum.reduce([pad[:-1, :-1], pad[:-1, 1:], pad[1:, :-1], pad[1:, 1:]]) - datum - OVERVIEW_DROP
 
-    colours = np.empty((rows, cols, 3), dtype=np.float32)
-    colours[:] = GRASS
     gx, gy = np.meshgrid(ex, ny)
+    colours = ground_colours(gx, gy, area.ground, GRASS)
     for box, ring, rgb in painted:
         c0, c1 = max(0, int((box[0] - west) // cell)), min(cols - 1, int((box[2] - west) // cell) + 1)
         r0, r1 = max(0, int((north - box[3]) // cell)), min(rows - 1, int((north - box[1]) // cell) + 1)
@@ -208,6 +209,9 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
         if width is None:
             continue
         kind, rgb, lift = ("paths", CONCRETE, 0.20) if is_path else ("roads", ASPHALT, 0.12)
+        if area.terrain == "mountain" and hw in TRAIL_HIGHWAYS:
+            trail_width, rgb = trail_style(f.tags)
+            width = parse_length(f.tags.get("width")) or trail_width
         for quad in ribbon_quads(f.line, width):
             ce, cn = np.mean(quad, axis=0)
             key = _inside(float(ce), float(cn), area, keys)
@@ -221,6 +225,8 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
             tiles[key].meshes[kind].quad(*order, rgb)
 
     palette = [(84, 118, 62), (98, 132, 70), (74, 108, 58), (108, 136, 74), (88, 114, 70)]
+    conifer_palette = [(78, 116, 66), (70, 108, 70), (86, 120, 72), (64, 104, 78), (92, 124, 70)]   # ponderosa and Douglas fir greens
+    stands = Stands(osm, default_conifer=area.terrain == "mountain")
     mapped = []
     for f in osm.points:
         if f.tags.get("natural") != "tree":
@@ -229,7 +235,10 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
         if key is None:
             continue
         height = parse_length(f.tags.get("height")) or (mapped_height(lidar, *f.point) if lidar else None) or 9.0
-        tiles[key].trees.append((f.point[0], f.point[1], height, pick(palette, f.osm_id)))
+        if stands.conifers(*np.array([[f.point[0]], [f.point[1]]]), [leaf_class(f.tags)])[0]:
+            tiles[key].trees.append((*f.point, height, pick(conifer_palette, f.osm_id), height * CONIFER_CROWN, True))
+        else:
+            tiles[key].trees.append((f.point[0], f.point[1], height, pick(palette, f.osm_id)))
         mapped.append(f.point)
     if lidar is not None:
         near_mapped = Grid()
@@ -253,15 +262,16 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
                     return True
             return False
 
-        found = 0
-        for e, n, height, crown in treetops(lidar, context.built):
-            if on_road(e, n) or any(np.hypot(e - me, n - mn) < 4 for me, mn in near_mapped.near(e, n)):
-                continue
-            key = _inside(e, n, area, keys)
-            if key is not None:
-                tiles[key].trees.append((e, n, height, pick(palette, f"{e:.0f},{n:.0f}"), crown))
-                found += 1
-        stats["trees from lidar"] = found
+        found = [(e, n, height, crown) for e, n, height, crown in treetops(lidar, context.built)
+                 if not on_road(e, n) and not any(np.hypot(e - me, n - mn) < 4 for me, mn in near_mapped.near(e, n))
+                 and _inside(e, n, area, keys) is not None]
+        conifer = stands.conifers([t[0] for t in found], [t[1] for t in found])
+        for (e, n, height, crown), is_conifer in zip(found, conifer):
+            tree = (e, n, height, pick(palette, f"{e:.0f},{n:.0f}"), crown)
+            if is_conifer:
+                tree = (e, n, height, pick(conifer_palette, f"{e:.0f},{n:.0f}"), min(crown, height * CONIFER_CROWN), True)
+            tiles[_inside(e, n, area, keys)].trees.append(tree)
+        stats["trees from lidar"] = len(found)
     return tiles, datum
 
 
@@ -280,6 +290,9 @@ def _place_roads(tiles: dict, area: Area, osm: OsmData, dem, datum: float, origi
         tiles[key].meshes[face.kind].face(order, [(0, i, i + 1) for i in range(1, len(order) - 1)], face.rgb)
 
 
+ROCK_PAINT = (BARE_ROCK, SCREE)
+
+
 def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     size, cell = area.tile_size, area.cell
     samples = int(round(size / cell)) + 1
@@ -288,27 +301,43 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     gx, gz = np.meshgrid(tw + ticks, tn - ticks)
     heights = dem.height(gx, gz) - datum
     east, north = gx[1:-1, 1:-1], gz[1:-1, 1:-1]
-    colours = np.empty((samples, samples, 3), dtype=np.uint8)
-    colours[:] = GRASS
-    for box, ring, rgb in osm_painted:
-        if box[2] < east.min() or box[0] > east.max() or box[3] < north.min() or box[1] > north.max():
-            continue
-        mask = points_in_ring(east, north, ring)
-        colours[mask] = rgb
+    colours = np.clip(np.rint(ground_colours(east, north, area.ground, GRASS)), 0, 255).astype(np.uint8)
+    mountain = area.terrain == "mountain"
+    if mountain:
+        heights = despike(heights, cell)
+    # Rock the map names is painted last, over what the slope made of the ground; the rest goes first, so a park does
+    # not hide a cliff.
+    for rock in ((False, True) if mountain else (None,)):
+        for box, ring, rgb in osm_painted:
+            if rock is not None and (rgb in ROCK_PAINT) != rock:
+                continue
+            if box[2] < east.min() or box[0] > east.max() or box[3] < north.min() or box[1] > north.max():
+                continue
+            mask = points_in_ring(east, north, ring)
+            colours[mask] = rgb
+        if rock is False:
+            paint_slopes(colours, heights, east, north, cell)
     return samples, heights.astype(np.float32), colours
 
 
-def painted_areas(osm: OsmData) -> list:
+def painted_areas(osm: OsmData, terrain: str = "") -> list:
+    """Every area OSM paints, largest first so smaller ones lie on top. A mountain terrain also paints bare rock, scree
+    and the strip along a cliff."""
     out = []
     for f in osm.areas:
         if "building" in f.tags:
             continue
         rgb = next((c for test, c in AREA_COLOURS if test(f.tags)), None)
+        if terrain == "mountain":
+            rgb = OSM_ROCK.get(f.tags.get("natural"), rgb)
         if rgb is None:
             continue
         for ring in f.rings:
             out.append((abs(signed_area(ring)), ring, rgb))
+    if terrain == "mountain":
+        for f in osm.lines:
+            ring = cliff_ring(f.line) if f.tags.get("natural") == "cliff" and f.line is not None else None
+            if ring is not None:
+                out.append((abs(signed_area(ring)), ring, OSM_ROCK["cliff"]))
     out.sort(key=lambda t: -t[0])
     return [((r[:, 0].min(), r[:, 1].min(), r[:, 0].max(), r[:, 1].max()), r, c) for _, r, c in out]
-
-

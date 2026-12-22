@@ -380,6 +380,55 @@ void testAbandon(StrataEngine* e) {
     }
 }
 
+// Tree shapes need no GPU: a negative crown is a conifer, drawn as a trunk and a stack of narrowing boughs
+// (or, under kJuniperHeight, as a juniper bush).
+void testConifers() {
+    const Tree broadleaf{10, 2, 20, 12, 3, 0.1f, 0.4f, 0.1f}, conifer{10, 2, 20, 12, -3, 0.1f, 0.4f, 0.1f};
+    CHECK(!broadleaf.conifer() && conifer.conifer() && conifer.crownRadius() == 3);
+    std::vector<StrataRenderItem> items;
+    appendTreeItems(broadleaf, 100, 200, items);
+    CHECK(items.size() == 2 && items[1].kind == STRATA_PRIMITIVE_SPHERE && items[1].position[0] == 110 && items[1].position[2] == 220);
+    items.clear();
+    appendTreeItems(conifer, 100, 200, items);
+    CHECK(items.size() == 1 + static_cast<size_t>(kConiferBoughs));
+    float widest = 0, previous = 1e9f, lowest = 1e9f, topY = 0;
+    for (size_t i = 1; i < items.size(); ++i) {
+        CHECK(items[i].kind == STRATA_PRIMITIVE_SPHERE && items[i].position[0] == 110 && items[i].position[2] == 220);
+        CHECK(items[i].scale[0] < previous);                     // each bough is narrower than the one under it
+        previous = items[i].scale[0];
+        widest = std::max(widest, items[i].scale[0]);
+        lowest = std::min(lowest, items[i].position[1] - items[i].scale[1] * 0.5f);
+        topY = std::max(topY, items[i].position[1] + items[i].scale[1] * 0.5f);
+    }
+    CHECK(widest <= 6 && widest > 5);                            // about as wide as the crown
+    CHECK(lowest >= 2 + kEyeHeight);                             // the lowest branches clear a walker's head
+    CHECK(items[0].scale[1] * 2 >= 0.28f * 12);                  // a trunk shows below them
+    CHECK(topY <= 2 + 12 + 1.5f);                                // and the top is near the tree's top
+    // A short conifer is a juniper: a few lumps from the ground up, no trunk, about as wide as it is tall.
+    const Tree juniper{0, 0, 0, 4, -1, 0.1f, 0.4f, 0.1f};
+    items.clear();
+    appendTreeItems(juniper, 0, 0, items);
+    CHECK(items.size() == static_cast<size_t>(kJuniperLumps));
+    float jLow = 1e9f, jTop = 0, jWide = 0;
+    for (const auto& it : items) {
+        CHECK(it.kind == STRATA_PRIMITIVE_SPHERE);
+        jLow = std::min(jLow, it.position[1] - it.scale[1] * 0.5f);
+        jTop = std::max(jTop, it.position[1] + it.scale[1] * 0.5f);
+        jWide = std::max(jWide, 2 * (std::hypot(it.position[0], it.position[2]) + it.scale[0] * 0.5f));   // footprint across
+    }
+    CHECK(jLow <= 0.5f && jTop <= 4.01f && jWide >= 4 * 0.6f && jWide <= 4 * 1.6f);
+    std::vector<StrataRenderItem> j1, j2;
+    appendTreeItems(juniper, 0, 0, j1);
+    appendTreeItems(juniper, 0, 0, j2);
+    CHECK(j1[0].position[0] == j2[0].position[0] && j1[0].color[2] == j2[0].color[2]);   // the same bush every load
+    // Two trees in one forest differ in tone, and the same tree always has the same one.
+    std::vector<StrataRenderItem> a, b, again;
+    appendTreeItems(Tree{10, 0, 20, 12, -3, 0.1f, 0.4f, 0.1f}, 0, 0, a);
+    appendTreeItems(Tree{33, 0, 47, 12, -3, 0.1f, 0.4f, 0.1f}, 0, 0, b);
+    appendTreeItems(Tree{10, 0, 20, 12, -3, 0.1f, 0.4f, 0.1f}, 0, 0, again);
+    CHECK(a[3].color[1] != b[3].color[1] && a[3].color[1] == again[3].color[1]);
+}
+
 void testTrees(StrataEngine* e) {
     World w;
     Stream s(e, w.manifest, kStart, config(60), w.source());
@@ -688,6 +737,7 @@ void testPiecesTakeOnlySpare(StrataEngine* e) {
 }  // namespace
 
 int main() {
+    testConifers();
     bool have = false;
     {
         Engine probe;   // a context is current for the engine made last, so none is kept while another is in use

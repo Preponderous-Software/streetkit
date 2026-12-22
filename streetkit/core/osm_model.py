@@ -11,7 +11,7 @@ from ..ports.projection import Projection
 # What the build reads of an element's tags. Names, addresses and contributor details are not among them, so they
 # cannot reach a tile or a committed sample.
 KEPT_TAGS = frozenset({"amenity", "area", "building", "building:levels", "height", "highway", "landuse", "leisure",
-                       "natural", "place", "tunnel", "type", "water", "width",
+                       "leaf_type", "natural", "place", "sac_scale", "surface", "tunnel", "type", "water", "width", "wood",
                        # how a road is laid out: lanes, direction, pavements, crossings, bridges
                        "bridge", "crossing", "crossing:markings", "direction", "footway", "lanes", "lanes:backward",
                        "lanes:forward", "layer", "oneway", "sidewalk", "sidewalk:both", "sidewalk:left",
