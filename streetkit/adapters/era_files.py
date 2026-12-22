@@ -22,7 +22,7 @@ CHANGES_HEADER = "streetkit-changes 1"
 
 def write_eras(path: Path, entries: list) -> None:
     """`entries` are (era name, where its tiles are)."""
-    Path(path).write_text("\n".join([ERAS_HEADER] + [f"era {name} {where}" for name, where in entries]) + "\n")
+    Path(path).write_text("\n".join([ERAS_HEADER] + [f"era {name} {where}" for name, where in entries]) + "\n", newline="\n")
 
 
 def read_eras(path: Path) -> list:
@@ -41,7 +41,7 @@ def write_changes(path: Path, changes: list) -> None:
     for c in changes:
         ring = " ".join(f"{e:.1f} {n:.1f}" for e, n in c.ring)
         lines.append(f"change {c.kind} {c.osm_id} {c.before} {c.after} {_roof(c.top_before)} {_roof(c.top_after)} {len(c.ring)} {ring}")
-    Path(path).write_text("\n".join(lines) + "\n")
+    Path(path).write_text("\n".join(lines) + "\n", newline="\n")
 
 
 def read_changes(path: Path) -> list:

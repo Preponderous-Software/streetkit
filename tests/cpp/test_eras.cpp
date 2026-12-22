@@ -49,6 +49,8 @@ void testParsing() {
     CHECK(!v2::parseEras("streetkit-eras 1\nera ../x f\n", names, &error));   // a name goes into a path
     CHECK(!v2::parseEras("streetkit-manifest 2\n", names, &error));
 
+    CHECK(v2::parseEras("streetkit-eras 1\r\nera 2013 f\r\n", names, &error) && names.size() == 1);
+
     std::vector<v2::Change> changes;
     CHECK(v2::parseChanges("streetkit-changes 1\nchange new w4 2013 2020 - 15.0 4 10 20 30 20 30 40 10 40\nchange gone w5 2013 2020 8.5 - 3 0 0 5 0 5 5\n", changes, &error));
     CHECK(changes.size() == 2 && changes[0].kind == "new" && changes[0].roofBefore < 0 && changes[0].roofAfter == 15.0 && changes[0].ring.size() == 8);
@@ -60,6 +62,7 @@ void testSet(const char* folder) {
     v2::DirectoryTileSource source(folder);
     std::vector<std::string> names;
     CHECK(v2::fetchEras(source, names) == v2::Fetch::Ready && names.size() == 2);
+    if (names.size() != 2) return;   // the rest reads the first and last
     v2::RootManifest older, newer, standard;
     CHECK(v2::fetchEraRoot(source, names.front(), older) == v2::Fetch::Ready);
     CHECK(v2::fetchEraRoot(source, names.back(), newer) == v2::Fetch::Ready);

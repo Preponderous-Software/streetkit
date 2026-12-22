@@ -32,11 +32,19 @@ inline bool failWith(std::string* error, const std::string& why) {
     return false;
 }
 
+// The first line of a text file, without the carriage return a Windows checkout or writer may have left.
+inline bool headerIs(std::istringstream& in, const char* header) {
+    std::string line;
+    if (!std::getline(in, line)) return false;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    return line == header;
+}
+
 // The era names, oldest first, from the text of eras.txt.
 inline bool parseEras(const std::string& text, std::vector<std::string>& names, std::string* error = nullptr) {
     std::istringstream in(text);
     std::string line;
-    if (!std::getline(in, line) || line != kErasHeader) return failWith(error, "eras.txt: not an eras file");
+    if (!headerIs(in, kErasHeader)) return failWith(error, "eras.txt: not an eras file");
     names.clear();
     while (std::getline(in, line)) {
         std::istringstream fields(line);
@@ -51,7 +59,7 @@ inline bool parseEras(const std::string& text, std::vector<std::string>& names, 
 inline bool parseChanges(const std::string& text, std::vector<Change>& out, std::string* error = nullptr) {
     std::istringstream in(text);
     std::string line;
-    if (!std::getline(in, line) || line != kChangesHeader) return failWith(error, "changes.txt: not a changes file");
+    if (!headerIs(in, kChangesHeader)) return failWith(error, "changes.txt: not a changes file");
     out.clear();
     while (std::getline(in, line)) {
         std::istringstream fields(line);
