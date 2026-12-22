@@ -47,7 +47,8 @@ from .core.eras import as_built_then, changes_between, survey_standings
 from .core.lidar import FILE as LIDAR_FILE
 from .core.roof_points import FILE as ROOF_POINTS_FILE, building_rings
 from .core.roofs import FILE as ROOFS_FILE, load as load_roofs, sample_roofs
-from .core.streets import load_names, load_places, manifest_lines, place_lines
+from .core.romanise import plain_names
+from .core.streets import NAMED_WAYS, ROADS, load_names, load_places, manifest_lines, place_lines
 from .export.__main__ import export
 from .fetch import fetch, fetch_city, fetch_street_names
 from .transit.build import build_transit
@@ -120,14 +121,16 @@ def _names(args, area, city) -> int:
     if city:  # from the pinned extract: a whole city is too much to ask of the public Overpass servers
         print(f"wrote {sources.write_street_names(args.raw, read_street_names(args.raw / 'region.osm.pbf'))}")
     else:
-        print(f"wrote {fetch_street_names(area, args.raw, OverpassStreetNames(UrllibHttp()))}")
+        roads = NAMED_WAYS if area.style == "cyclades" else ROADS
+        print(f"wrote {fetch_street_names(area, args.raw, OverpassStreetNames(UrllibHttp(), roads=roads))}")
     return 0
 
 
 def _sanitize(args, area, city) -> int:
     out = args.raw / "osm-sample.osm"
-    keep = cyclades.keep_node if area.style == "cyclades" else None
-    print(sanitize(sorted(args.fetched.glob("osm-*.osm")), out, keep))
+    island = area.style == "cyclades"
+    keep_node, keep_way = (cyclades.keep_node, cyclades.keep_way) if island else (None, None)
+    print(sanitize(sorted(args.fetched.glob("osm-*.osm")), out, keep_node, keep_way))
     sources.record(args.raw, out)
     return 0
 
@@ -222,7 +225,11 @@ def _build(args, area, city) -> int:
     lon1, lat1 = area.projection.to_lonlat(east + BOX_MARGIN_M, north + BOX_MARGIN_M)
     osm = map_source.load((lon0, lat0, lon1, lat1))
     names = args.raw / "street-names.csv"
-    streets = manifest_lines(area, osm, load_names(names)) if names.exists() else []
+    island = area.style == "cyclades"   # its names are Greek, and its lanes and steps have them as much as its roads
+    streets = []
+    if names.exists():
+        streets = manifest_lines(area, osm, plain_names(load_names(names)), NAMED_WAYS) if island else \
+            manifest_lines(area, osm, load_names(names))
     streets += place_lines(area, load_places(args.places)) if args.places.exists() else []
     if area.eras:
         return _build_eras(args, area, osm, dem, streets)

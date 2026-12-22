@@ -16,6 +16,7 @@ from .area import Area
 from .osm_model import OsmData
 
 ROADS = ("trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "pedestrian")
+NAMED_WAYS = ROADS + ("footway", "steps", "path")   # a village's lanes and stairs carry its names too (cyclades)
 LONG_TO_SHORT = {"Street": "St", "Avenue": "Ave", "Drive": "Dr", "Court": "Ct", "Lane": "Ln", "Road": "Rd",
                  "Place": "Pl", "Boulevard": "Blvd", "Parkway": "Pkwy", "Highway": "Hwy"}
 COMPASS = {"East": "E", "West": "W", "North": "N", "South": "S"}
@@ -102,12 +103,12 @@ def place_lines(area: Area, places: list) -> list:
     return lines
 
 
-def manifest_lines(area: Area, osm: OsmData, names: dict) -> list:
+def manifest_lines(area: Area, osm: OsmData, names: dict, roads_named: tuple = ROADS) -> list:
     """The manifest's `street`, `road` and `sign` lines. Names and shapes come from the map, so a way the list does not
     know is left out, and a way the map does not have adds nothing."""
     west, south, east, north = area.bounds()
     named = [(names[f.osm_id[1:]], f.line) for f in osm.lines if f.osm_id[1:] in names and f.line is not None
-             and f.tags.get("highway", "").removesuffix("_link") in ROADS and f.tags.get("tunnel") in (None, "no")]
+             and f.tags.get("highway", "").removesuffix("_link") in roads_named and f.tags.get("tunnel") in (None, "no")]
     named = [(n, np.asarray(line)) for n, line in named]
     ids = {n: i for i, n in enumerate(sorted({n for n, _ in named}))}
     lines = [f"street {i} {n}" for n, i in ids.items()]

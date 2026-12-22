@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import cyclades
+from .cyclades_lanes import lane_faces
+from .cyclades_terraces import Terrace, carve, floor_of
 from .area import Area, tile_north_west, tile_of
 from .buildings import colours, draw, parse_length, pick, plan_building
 from .context import BuildingContext, Grid
@@ -133,6 +135,7 @@ class Tile:
     iy: int
     meshes: dict = field(default_factory=lambda: {k: Mesh() for k in KINDS})
     footprints: list = field(default_factory=list)   # (N,2) UTM
+    terraces: list = field(default_factory=list)     # cyclades ledges that reach into the tile (cyclades_terraces.py)
     trees: list = field(default_factory=list)
     rocks: object = None                             # core/rocks.py, when the area asks for real rock shapes
 
@@ -156,9 +159,9 @@ def _buildings_of(key) -> tuple:
         if s["style"] == "cyclades":
             dem, origin, datum = s["dem"], s["origin"], s["datum"]
             church = cyclades.is_church(tags, ring, s["spots"])
-            cyclades.shape(plan, tags, f.osm_id, church, float(dem.height(ring[:, 0], ring[:, 1]).max()) - datum)
+            terrace = cyclades.shape(plan, tags, f.osm_id, church, dem.height(ring[:, 0], ring[:, 1]) - datum)
             floor_at = lambda p: float(dem.height(p[0] + origin[0], p[1] + origin[1])) - datum
-            counts[f"roof {cyclades.draw(mesh, plan, tags, f.osm_id, church, floor_at, context.party(f), context.street_side)}"] += 1
+            counts[f"roof {cyclades.draw(mesh, plan, tags, f.osm_id, church, floor_at, context.party(f), context.street_side, terrace)}"] += 1
             continue
         if s["roof_points"] is not None:
             plan = with_plane_roof(plan, ring, s["origin"], s["roof_points"], s["lidar"])
@@ -205,6 +208,8 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
         tiles[key].meshes["buildings"] = mesh
         for name, n in counts.items():
             context.stats[name] += n
+    if area.style == "cyclades":
+        _place_terraces(tiles, area, [item for key in order for item in groups[key]], dem, datum)
     for f in context.footprints():
         ce, cn = f.rings[0].mean(axis=0)
         key = _inside(ce, cn, area, keys)
@@ -230,7 +235,10 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
             trail_width, rgb = trail_style(f.tags)
             width = parse_length(f.tags.get("width")) or trail_width
         if area.style == "cyclades":
-            rgb = cyclades.PAVING if is_path else cyclades.ROAD
+            rgb = cyclades.ROAD
+            if is_path:
+                _place_lane(tiles, f.line, width, hw == "steps", dem, datum, (ox, on), keys, area)
+                continue
         for quad in ribbon_quads(f.line, width):
             ce, cn = np.mean(quad, axis=0)
             key = _inside(float(ce), float(cn), area, keys)
@@ -300,6 +308,32 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
     return tiles, datum
 
 
+def _place_terraces(tiles: dict, area: Area, buildings: list, dem, datum: float) -> None:
+    """Each sloping footprint's ledge, listed in every tile whose ground it cuts, so tiles agree along their edges."""
+    for _, ring, _, tags in buildings:
+        floor = None if cyclades.is_windmill(tags) else floor_of(dem.height(ring[:, 0], ring[:, 1]) - datum)
+        if floor is None:
+            continue
+        lo, hi = ring.min(axis=0) - area.cell, ring.max(axis=0) + area.cell
+        for ix, iy in {tile_of(e, n, area.tile_size) for e in (lo[0], hi[0]) for n in (lo[1], hi[1])}:
+            if (ix, iy) in tiles:
+                tiles[(ix, iy)].terraces.append(Terrace(ring, floor))
+
+
+def _place_lane(tiles: dict, line, width: float, stairs: bool, dem, datum: float, origin: tuple, keys: set, area: Area) -> None:
+    ground = lambda east, north: dem.height(east, north) - datum
+    for corners, rgb in lane_faces(np.asarray(line, float), width, stairs, ground):
+        key = _inside(float(np.mean([c[0] for c in corners])), float(np.mean([c[1] for c in corners])), area, keys)
+        if key is None:
+            continue
+        pts = [(e - origin[0], y, -(n - origin[1])) for e, n, y in corners]
+        a, b, d = (np.array(pts[i]) for i in (0, 1, 3))
+        normal = np.cross(b - a, d - a)
+        if normal[1] < -1e-9:                  # a tread seen from below: turn it over
+            pts = pts[::-1]
+        tiles[key].meshes["paths"].quad(*pts, rgb)
+
+
 def _place_roads(tiles: dict, area: Area, osm: OsmData, dem, datum: float, origin: tuple, keys: set) -> None:
     """Detailed roads, each face in the tile holding its centre."""
     style = marking_style(area.marking_style, area.centre_lat, area.centre_lon)
@@ -335,6 +369,8 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     if rocks is not None:   # after the despike, which would take a fin for a fault
         raised = rocks.at(gx, gz)
         heights = heights + raised
+    if island:
+        carve(heights, gx, gz, tile.terraces)
     # Rock the map names is painted last, over what the slope made of the ground; the rest goes first, so a park does
     # not hide a cliff.
     for rock in ((False, True) if mountain else (None,)):
@@ -347,6 +383,7 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
             colours[mask] = cyclades.paint_of(rgb, east, north, heights[1:-1, 1:-1] + datum, mask) if island else rgb
         if rock is False:
             if island:
+                cyclades.paint_ground(colours, east, north)
                 cyclades.paint_slopes(colours, heights, east, north, cell, datum)
             else:
                 paint_slopes(colours, heights, east, north, cell)
