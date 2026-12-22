@@ -845,6 +845,35 @@ void testWeatherView(StrataEngine* e) {
     CHECK(v.restart(e));   // after a lost GPU
 }
 
+// Christmas lights: hung on the tiles in memory when the plan comes, lit with the night, taken down when it goes, and no
+// mesh left behind.
+void testHoliday(StrataEngine* e) {
+    World w;
+    Stream s(e, w.manifest, {0, 0}, config(150), w.source());
+    CHECK(s.update(50, 50, 100, 0));
+    const int plain = s.meshes();
+    HolidayPlan plan;
+    plan.on = true;
+    plan.east = 50;
+    plan.north = 50;
+    plan.bigTree = true;
+    plan.treeEast = 20;
+    plan.treeNorth = 80;
+    s.setHoliday(plan);
+    CHECK(s.repainting() > 0);
+    for (int i = 0; i < 20 && s.repainting() > 0; ++i) CHECK(s.update(50, 50, 100, 0));
+    CHECK(s.repainting() == 0 && s.holidayBulbs() > 100 && s.meshes() > plain);
+    CHECK(s.solids().inside(20, 20));   // the big tree cannot be walked into
+    StrataPointLight light{};
+    CHECK(!s.holidayLight(light));   // by day
+    CHECK(s.setNightLevel(1) && s.tickHoliday(0.2f));
+    CHECK(s.holidayLight(light) && light.intensity > 0);
+    CHECK(s.tickHoliday(0.2f) && s.tickHoliday(0.2f, false));
+    s.setHoliday({});
+    for (int i = 0; i < 20 && s.repainting() > 0; ++i) CHECK(s.update(50, 50, 100, 0));
+    CHECK(s.holidayBulbs() == 0 && s.meshes() == plain && !s.holidayLight(light) && !s.solids().inside(20, 20));
+}
+
 }  // namespace
 
 int main() {
@@ -889,6 +918,7 @@ int main() {
     group(testFullKeepsDrawing);
     group(testHostMeshesTakeRoom);
     group(testPiecesTakeOnlySpare);
+    group(testHoliday);
     testNight();
     if (failures) {
         std::fprintf(stderr, "test_stream: %d check(s) failed\n", failures);

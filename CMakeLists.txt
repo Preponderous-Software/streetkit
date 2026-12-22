@@ -110,6 +110,12 @@ if(STREETKIT_BUILD_STREAM_TESTS AND STREETKIT_BUILD_TESTS AND NOT EMSCRIPTEN)
   if(NOT MSVC)
     target_compile_options(test_stream PRIVATE -Wall -Wextra)
   endif()
+  add_executable(test_holiday tests/cpp/test_holiday.cpp)   # no GL: Strata is linked for its vertex types
+  target_link_libraries(test_holiday PRIVATE streetkit strata::static)
+  if(NOT MSVC)
+    target_compile_options(test_holiday PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME holiday COMMAND test_holiday)
   find_package(Threads REQUIRED)  # the app layer's tile reader
   add_executable(test_tile_reader tests/cpp/test_tile_reader.cpp)
   target_link_libraries(test_tile_reader PRIVATE streetkit strata::static Threads::Threads)
