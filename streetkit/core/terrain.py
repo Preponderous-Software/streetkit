@@ -65,9 +65,12 @@ def value_noise(east: np.ndarray, north: np.ndarray, scale: float) -> np.ndarray
     return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
 
 
-def rock_tone(east: np.ndarray, north: np.ndarray, height: np.ndarray) -> np.ndarray:
-    """The sandstone colour of each sample: lighter or darker by noise, and banded by the beds of rock it lies across."""
-    shade = 1.0 + 0.16 * (value_noise(east, north, 7.0) - 0.5) + 0.10 * (value_noise(east, north, 1.7) - 0.5)
+def rock_tone(east: np.ndarray, north: np.ndarray, height: np.ndarray, climb: float = 0.0) -> np.ndarray:
+    """The sandstone colour of each sample: lighter or darker by noise, and banded by the beds of rock it lies across.
+    `climb` moves the noise with height: without it the noise depends on the plan position alone and draws vertical
+    stripes down a tall face."""
+    x, y = (east + climb * height, north + climb * height) if climb else (east, north)
+    shade = 1.0 + 0.16 * (value_noise(x, y, 7.0) - 0.5) + 0.10 * (value_noise(x, y, 1.7) - 0.5)
     return np.array(ROCK, np.float32) * (shade * bedding(east, height))[..., None].astype(np.float32)
 
 

@@ -12,6 +12,7 @@ import numpy as np
 
 from ..ports.projection import Projection
 from .cyclades import STYLES
+from .rocks import SURFACES
 from .eras import Era, parse_eras
 from .terrain import GROUNDS, TERRAINS
 
@@ -50,6 +51,7 @@ class Area:
     eras: tuple[Era, ...] = ()            # the same place by several lidar surveys, one tile set each (docs/ERAS.md)
     ground: str = ""                      # "dry" grows tan foothills grass instead of lawn green (core/terrain.py)
     style: str = ""                       # "cyclades" draws a whitewashed island village and its sea (core/cyclades.py)
+    rock_surface: str = ""                # "lidar" puts mapped rock back at the lidar's height (core/rocks.py, docs/MOUNTAINS.md)
     projection: Projection | None = field(default=None, compare=False, repr=False)   # set by the composition root
 
     def __post_init__(self):
@@ -66,7 +68,7 @@ class Area:
                    roofs=d.get("roofs", "grid"), osm_block_m=float(d.get("osm_block_m", 1000.0)),
                    elevation=d.get("elevation", "3dep"), lidar=d.get("lidar", "usgs"),
                    roads=d.get("roads", ""), marking_style=d.get("marking_style", ""), terrain=d.get("terrain", ""),
-                   ground=d.get("ground", ""), style=d.get("style", ""),
+                   ground=d.get("ground", ""), style=d.get("style", ""), rock_surface=d.get("rock_surface", ""),
                    eras=parse_eras(d["eras"]) if "eras" in d else ())
         if area.roofs not in ROOF_SOURCES:
             raise ValueError(f'"roofs" is one of {ROOF_SOURCES}, not {area.roofs!r}')
@@ -76,6 +78,10 @@ class Area:
             raise ValueError(f'"ground" is one of {GROUNDS}, not {area.ground!r}')
         if area.style not in STYLES:
             raise ValueError(f'"style" is one of {STYLES}, not {area.style!r}')
+        if area.rock_surface not in SURFACES:
+            raise ValueError(f'"rock_surface" is one of {SURFACES}, not {area.rock_surface!r}')
+        if area.rock_surface and area.terrain != "mountain":
+            raise ValueError('"rock_surface" needs "terrain": "mountain"')
         return area.projected_by(projection_for(area.epsg)) if projection_for else area
 
     def projected_by(self, projection: Projection) -> "Area":
