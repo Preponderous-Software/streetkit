@@ -338,6 +338,7 @@ private:
             check(strata_remove_mesh(engine_, id), "remove mesh");
             --meshCount_;
         }
+        if (!r.lamps.empty()) lampsStale_ = true;
         if (r.id.level == 0) solids_.remove({r.id.ix, r.id.iy});
     }
 
@@ -470,6 +471,7 @@ private:
         r.ids = pending_->upload.ids();
         r.tile = pending_->upload.takeTile();
         arrived_.erase(r.id);
+        failedTiles_.erase(r.id);   // a retry that worked
         pending_.reset();
         if (r.id.level == 0) {
             solids_.add(r.tile, offsetX(r.id), offsetZ(r.id));

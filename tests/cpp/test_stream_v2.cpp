@@ -259,6 +259,7 @@ void checkFailedTilesAreRetried(StrataEngine* engine, v2::TileSource& source, co
         for (int f = 0; f < kMaxSettleFrames && !stream.resident(nearId); ++f) CHECK(stream.update(x, 30.0f, z, kUploadBudgetMs));
         CHECK(stream.resident(nearId));
         CHECK(stream.failedTiles() == 0);
+        CHECK(stream.retrying() == 0);
     }
     flaky.failures = 1000;   // never
     StreamV2 stream(engine, root, TileKey{nearId.ix, nearId.iy}, config, flaky);
