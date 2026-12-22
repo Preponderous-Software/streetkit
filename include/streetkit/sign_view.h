@@ -26,7 +26,9 @@ public:
     };
 
     // Looks again. Finding them costs a walk over every road, so this runs a few times a second and not each frame.
-    void update(const Streets& streets, const Stream& stream, const Walker& w, bool flying) {
+    // `stream` is a Stream or a StreamV2: east, north, groundAt, walkable and solids.
+    template <class S>
+    void update(const Streets& streets, const S& stream, const Walker& w, bool flying) {
         const double east = stream.east(w.x), north = stream.north(w.z);
         const int id = streets.streetAt(east, north, kStreetReach);
         street_ = id >= 0 ? streets.names[static_cast<size_t>(id)] : "";
