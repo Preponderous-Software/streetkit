@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "atmosphere.h"
+#include "bare_tree.h"
 #include "mesh_budget.h"
 #include "night.h"
 #include "night_textures.h"
@@ -22,6 +24,7 @@
 #include "tile.h"
 #include "tree_items.h"
 #include "walker.h"
+#include "weather.h"
 
 namespace streetkit {
 
@@ -71,9 +74,10 @@ public:
         const auto begun = Clock::now();
         std::set<TileKey> loaded;
         for (const auto& t : tiles_) loaded.insert(t.first);
-        const StreamPlan plan =
+        StreamPlan plan =
             planStreaming(m_.tiles, loaded, east(x), north(z), m_.tileSize, config_);
         for (const TileKey& k : plan.unload) drop(k);
+        queueRepaints(plan, x, z);
         if (pending_ && std::find(plan.load.begin(), plan.load.end(), pending_->key) == plan.load.end()) abandon();
         int count = 0;
         waiting_ = static_cast<int>(plan.load.size());
@@ -94,7 +98,7 @@ public:
         if (pending_ && !work(pending_->key)) return false;   // finish what was started first, whatever maxLoads (it only limits new ones)
         for (const TileKey& k : plan.load) {
             if (count >= maxLoads || stopped || blocked_) break;   // blocked: no room for the next tile until one unloads
-            if (tiles_.count(k) != 0) continue;   // the one just finished
+            if (tiles_.count(k) != 0 && stale_.count(k) == 0) continue;   // the one just finished
             if (worked && spent()) break;   // planning and unloading may use the whole budget: a tile still gets its first step
             if (!work(k)) return false;
         }
@@ -105,6 +109,7 @@ public:
     void restart(StrataEngine* engine) {
         engine_ = engine;
         tiles_.clear();
+        stale_.clear();
         pending_.reset();
         solids_ = Solids{};
         trees_.clear();
@@ -153,8 +158,29 @@ public:
     // The trees within `reach` metres of (x, z): all of them is tens of thousands, and far ones are a few pixels.
     const std::vector<StrataRenderItem>& treesNear(float x, float z, float reach) {
         nearItems(trees_, x, z, kTreesFull, reach, near_);
-        return near_;
+        nearX_ = x;
+        nearZ_ = z;
+        if (!conditions_) return near_;
+        dressTrees();
+        return dressed_;
     }
+
+    // The season and the weather as they paint the world. The trees are dressed as they are handed out (treesNear), so a new
+    // date shows at once. The ground is painted as a tile is uploaded, so when the snow or the grass changes, the tiles in
+    // memory are uploaded again over the next updates, nearest first, each swapped in as it is ready: nothing goes missing
+    // meanwhile. The tile source is asked for them again.
+    void setConditions(const Conditions& c) {
+        conditions_ = c;
+        const GroundLook next = groundLookFor(c);
+        if (next == look_) return;
+        look_ = next;
+        for (const auto& entry : tiles_) stale_.insert(entry.first);
+    }
+    // The branches of the bare trees last handed out, as wide-line segments (pairs of vertices) for strata_submit_wide_lines with
+    // STRATA_LINES_ROUND_CAPS: a game that has dressed trees in winter draws these with them. Empty in leaf.
+    const std::vector<StrataWideLineVertex>& branches() const { return branches_; }
+    const GroundLook& groundLook() const { return look_; }
+    int repainting() const { return static_cast<int>(stale_.size()); }   // tiles still painted for an older look
     const std::vector<Lamp>& lamps() const { return lamps_; }
 
     // How far the lamps' pools and the windows have come on, 0 by day to 1. They are meshes kept with the tile and
@@ -298,16 +324,18 @@ private:
         std::vector<int> rows; // the vertex rows the terrain bands are cut at
         size_t band = 0;       // the band in progress
         size_t tri = 0;        // the next triangle of a big building mesh sent in pieces
+        GroundLook look;       // the paint it is uploaded with
+        bool repaint = false;  // a tile already in memory, being uploaded again: its solids and the old meshes stay until it is in
     };
 
     // The terrain in Strata's layout, a band of rows at a time (terrain_mesh.h): building a band and handing it over
     // are separate steps, each a few milliseconds.
     TerrainData buildTerrain(const Pending& p) const {
-        return buildTerrainBand(p.l.tile, linear_, p.ox, p.oz, p.rows[p.band], p.rows[p.band + 1]);
+        return buildTerrainBand(p.l.tile, linear_, p.ox, p.oz, p.rows[p.band], p.rows[p.band + 1], p.look);
     }
 
     // Converts one building mesh to Strata's layout and uploads it.
-    bool addBuilding(const TileMesh& m, float ox, float oz, Loaded& l) {
+    bool addBuilding(const TileMesh& m, float ox, float oz, const GroundLook& look, Loaded& l) {
         const size_t count = m.positions.size() / 3;
         std::vector<float>& pos = scratchPos_;
         std::vector<float>& nrm = scratchNrm_;
@@ -322,6 +350,7 @@ private:
                 nrm[i * 3 + c] = static_cast<float>(m.normals[i * 4 + c]) / 127.0f;
                 col[i * 3 + c] = linear_[m.colors[i * 4 + c]];
             }
+            if (m.kind != kMeshSkirt) paintGround(&col[i * 3], surfaceOf(m.kind), pos[i * 3], pos[i * 3 + 2], nrm[i * 3 + 1], look);
         }
         StrataMesh mesh{};
         mesh.positions = pos.data();
@@ -339,12 +368,12 @@ private:
         const size_t triangles = m.indices.size() / 3, piece = static_cast<size_t>(std::max(0, config_.meshChunkTriangles));
         if (p.tri == 0 && (piece == 0 || triangles <= piece || !roomFor(static_cast<int>((triangles + piece - 1) / piece) - 1))) {
             ++p.next;
-            return addBuilding(m, p.ox, p.oz, p.l);   // whole
+            return addBuilding(m, p.ox, p.oz, p.look, p.l);   // whole
         }
         const TileMesh part = meshChunk(m, p.tri, piece, remap_);
         p.tri += piece;
         if (p.tri >= triangles) ++p.next, p.tri = 0;
-        return addBuilding(part, p.ox, p.oz, p.l);
+        return addBuilding(part, p.ox, p.oz, p.look, p.l);
     }
 
     // Whether `extra` more meshes than a tile usually has fit, with every tile still to come given its share.
@@ -377,8 +406,8 @@ private:
             break;
         case Pending::Solids:
             spent = &times_.solids;
-            solids_.add(p.l.tile, p.ox, p.oz);
-            p.night = nightFits();
+            if (!p.repaint) solids_.add(p.l.tile, p.ox, p.oz);
+            p.night = p.repaint || nightFits();   // room for its night meshes was made when it began
             p.stage = p.night ? Pending::Windows : Pending::Finish;
             if (p.night && !textures_.created()) ok = writeNightTextures();
             break;
@@ -413,7 +442,11 @@ private:
         std::vector<Footprint>().swap(p.l.tile.footprints);
         for (uint32_t id : p.l.night) moveNight(id);   // the dusk may have come while it was on its way
         const TileKey k = p.key;
+        const auto old = tiles_.find(k);
+        if (old != tiles_.end()) retire(old->second);
         Loaded& in = tiles_[k] = std::move(p.l);
+        if (p.look != look_) stale_.insert(k);   // the look changed while it was on its way
+        else stale_.erase(k);
         addTrees(k, in);
     }
 
@@ -423,7 +456,7 @@ private:
             check(strata_remove_mesh(engine_, id), "remove mesh");
             --meshCount_;
         }
-        if (pending_->stage > Pending::Solids) solids_.remove(pending_->key);
+        if (pending_->stage > Pending::Solids && !pending_->repaint) solids_.remove(pending_->key);
         pending_.reset();
         blocked_ = false;
     }
@@ -442,6 +475,13 @@ private:
             sliceMs_ += msSince(t0);
             // The ground is cut as the view plans, or coarser if the tiles held already take more than planned; when not even
             // one piece and the buildings fit, the tile waits for a tile to unload rather than fail half way.
+            p.look = look_;
+            if (tiles_.count(k) != 0) {
+                // The old tile's meshes stay until the new one is in, so the two must fit together; if they cannot, it goes first.
+                const int needed = static_cast<int>(p.l.tile.meshes.size()) + viewBands_ + kBudgetNightMeshes;
+                if (meshCount_ + needed + config_.reservedMeshes > STRATA_MAX_MESHES) drop(k);
+                else p.repaint = true;
+            }
             const int room = STRATA_MAX_MESHES - config_.reservedMeshes - meshCount_ - static_cast<int>(p.l.tile.meshes.size());
             if (room < 1) {
                 blocked_ = true;
@@ -494,8 +534,58 @@ private:
         solids_.remove(k);
         removeTrees(t->second);
         tiles_.erase(t);
+        stale_.erase(k);
         ++unloads_;
         blocked_ = false;   // there is room again
+    }
+
+    // Takes out what a tile put on the GPU and in the tree list, when a newer upload of it takes its place.
+    void retire(Loaded& l) {
+        for (uint32_t id : l.ids) {
+            check(strata_remove_mesh(engine_, id), "remove mesh");
+            --meshCount_;
+        }
+        removeTrees(l);
+    }
+
+    // Adds the tiles painted for an older look to the plan's loads, nearest first, after the ones still missing. Those beyond
+    // the unload radius are already gone (drop forgets them).
+    void queueRepaints(StreamPlan& plan, float x, float z) const {
+        std::vector<std::pair<double, TileKey>> nearest;
+        for (const TileKey& k : stale_) nearest.push_back({tileDistance(k, east(x), north(z), m_.tileSize), k});
+        std::sort(nearest.begin(), nearest.end());
+        for (const auto& n : nearest) plan.load.push_back(n.second);
+    }
+
+    static Surface surfaceOf(uint32_t meshKind) {
+        return meshKind == kMeshRoads ? Surface::Road : meshKind == kMeshPaths ? Surface::Path : Surface::Roof;
+    }
+
+    // A tree is a trunk then its crown, in that order. A tree's number is made from where it stands, as nearItems picks by.
+    void dressTrees() {
+        dressed_.clear();
+        branches_.clear();
+        dressed_.reserve(near_.size());
+        for (const StrataRenderItem& item : near_) {
+            if (item.kind != STRATA_PRIMITIVE_SPHERE) {
+                dressed_.push_back(item);
+                continue;
+            }
+            const uint32_t tree = mixHash(mixHash(2166136261u, static_cast<uint32_t>(std::lround(item.position[0] * 4.0f))),
+                                          static_cast<uint32_t>(std::lround(item.position[2] * 4.0f)));
+            const TreeLook look = treeLook(conditions_->day, tree, item.color);
+            if (look.bare) {   // the trunk stays in the list; the crown is branches, drawn as lines
+                const float dx = item.position[0] - nearX_, dz = item.position[2] - nearZ_;
+                bareTreeLines(item.position, item.scale[0] * 0.5f, item.scale[1], tree, dx * dx + dz * dz < kTwigReach * kTwigReach, look.color, branches_);
+                continue;
+            }
+            StrataRenderItem crown = item;
+            for (int c = 0; c < 3; ++c) {
+                crown.scale[c] *= look.crownScale;
+                crown.color[c] = look.color[c];
+            }
+            dressed_.push_back(crown);
+        }
     }
 
     // A tile's trees are kept as the items they draw as, one range of trees_ a tile, in the order the tiles came in.
@@ -527,7 +617,12 @@ private:
     float linear_[256];
     std::map<TileKey, Loaded> tiles_;
     Solids solids_;
-    std::vector<StrataRenderItem> trees_, near_;
+    std::vector<StrataRenderItem> trees_, near_, dressed_;
+    std::vector<StrataWideLineVertex> branches_;
+    float nearX_ = 0, nearZ_ = 0;
+    std::optional<Conditions> conditions_;   // none until a game sets them: trees are then drawn as the tiles have them
+    GroundLook look_;
+    std::set<TileKey> stale_;   // loaded tiles painted for an older look
     std::vector<Lamp> lamps_;
     NightTextures textures_;
     const Overview* overview_ = nullptr;
