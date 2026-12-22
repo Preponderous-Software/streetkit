@@ -393,6 +393,7 @@ void testConifers() {
     items.clear();
     appendTreeItems(conifer, 100, 200, items);
     CHECK(items.size() == 1 + static_cast<size_t>(kConiferBoughs));
+    for (size_t i = 1; i < items.size(); ++i) CHECK(isEvergreen(items[i]));   // needles stay through autumn and winter
     float widest = 0, previous = 1e9f, lowest = 1e9f, topY = 0;
     for (size_t i = 1; i < items.size(); ++i) {
         CHECK(items[i].kind == STRATA_PRIMITIVE_SPHERE && items[i].position[0] == 110 && items[i].position[2] == 220);

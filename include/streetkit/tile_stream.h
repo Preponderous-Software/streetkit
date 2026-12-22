@@ -567,7 +567,7 @@ private:
         branches_.clear();
         dressed_.reserve(near_.size());
         for (const StrataRenderItem& item : near_) {
-            if (item.kind != STRATA_PRIMITIVE_SPHERE) {
+            if (item.kind != STRATA_PRIMITIVE_SPHERE || isEvergreen(item)) {   // trunks, and conifers all year
                 dressed_.push_back(item);
                 continue;
             }
