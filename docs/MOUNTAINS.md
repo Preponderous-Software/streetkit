@@ -68,3 +68,27 @@ ground up, about as wide as it is tall, with no trunk. Taller conifers keep the 
 
 ![Juniper mounds and a few ponderosa below North Gateway Rock](images/mountains-junipers.jpg)
 
+## Rock surfaces from lidar
+
+A bare-earth elevation model takes away what its ground filter believes is standing on the ground, and a thin
+sandstone fin is exactly that: what is left of it is a low rounded ridge. The lidar's highest returns still have it.
+`"rock_surface": "lidar"` (mountain terrain only, off by default) puts it back (`streetkit/core/rocks.py`).
+
+| Off | `"rock_surface": "lidar"` |
+|---|---|
+| ![North Gateway Rock as a low ridge with conifers on it](images/mountains-rocks-before.jpg) | ![North Gateway Rock as a tall red fin](images/mountains-rocks-after.jpg) |
+
+What is raised:
+
+- Ground inside OSM's mapped rock (`natural=bare_rock|rock|stone|cliff` areas), by the lidar's height above ground.
+  Rock is also taken up to 4 m outside an outline where it is taller than 6 m and not leafy.
+- Walking ways and 2.5 m either side stay as ground, and no lidar tree is planted on raised rock.
+
+A single highest return per cell is noisy, which left needle teeth along the crests. So the raise is cleaned:
+pinholes and slots are closed, anything narrower than about 5 m along every direction (a tooth, a bird, a wire) is cut
+down, each cell takes the middle height along the face it lies on, and a small blur that never mixes in the ground
+evens what is left. Tiles sample it between cell centres, so an edge running across the grid is not a staircase.
+
+It is still a height field: there are no overhangs or windows (the Kissing Camels' opening is not there), faces show
+fine vertical ribs, pillars only a few metres wide come out as rounded stumps, unmapped rock stays smeared, and the
+overview and `trails.txt` still use the bare ground.

@@ -22,7 +22,8 @@ from .trees import CONIFER_CROWN, Stands, leaf_class, mapped_height, treetops
 from .mesh import Mesh, clean_ring, points_in_ring, ribbon_quads, signed_area
 from .osm_model import OsmData
 from .roof_planes import with_plane_roof
-from .terrain import BARE_ROCK, OSM_ROCK, SCREE, cliff_ring, despike, ground_colours, paint_slopes
+from .rocks import IN_MIN, Rocks
+from .terrain import BARE_ROCK, OSM_ROCK, SCREE, cliff_ring, despike, ground_colours, paint_slopes, rock_tone
 from .trails import TRAIL_HIGHWAYS, trail_style
 from .roads import ASPHALT, CONCRETE, ROAD_WIDTHS, draw_roads, is_detailed_way, marking_style
 from .workers import workers as worker_count
@@ -133,6 +134,7 @@ class Tile:
     meshes: dict = field(default_factory=lambda: {k: Mesh() for k in KINDS})
     footprints: list = field(default_factory=list)   # (N,2) UTM
     trees: list = field(default_factory=list)
+    rocks: object = None                             # core/rocks.py, when the area asks for real rock shapes
 
 
 def _inside(east: float, north: float, area: Area, keys: set) -> tuple[int, int] | None:
@@ -279,7 +281,13 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
                     return True
             return False
 
-        found = [(e, n, height, crown) for e, n, height, crown in treetops(lidar, context.built)
+        built = context.built
+        if area.rock_surface:   # what stands on a rock is the rock, not a tree
+            rocks = Rocks(osm, lidar)
+            for tile in tiles.values():
+                tile.rocks = rocks
+            built = lambda e, n: context.built(e, n) | (rocks.at(e, n) > 0)
+        found = [(e, n, height, crown) for e, n, height, crown in treetops(lidar, built)
                  if not on_road(e, n) and not any(np.hypot(e - me, n - mn) < 4 for me, mn in near_mapped.near(e, n))
                  and _inside(e, n, area, keys) is not None]
         conifer = stands.conifers([t[0] for t in found], [t[1] for t in found])
@@ -323,6 +331,10 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     island = area.style == "cyclades"
     if mountain:
         heights = despike(heights, cell)
+    raised, rocks = None, tile.rocks
+    if rocks is not None:   # after the despike, which would take a fin for a fault
+        raised = rocks.at(gx, gz)
+        heights = heights + raised
     # Rock the map names is painted last, over what the slope made of the ground; the rest goes first, so a park does
     # not hide a cliff.
     for rock in ((False, True) if mountain else (None,)):
@@ -341,6 +353,9 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     if island:
         cyclades.paint_village(colours, east, north, tile.footprints)
         cyclades.paint_sea(colours, heights[1:-1, 1:-1] + datum, east, north)
+    if raised is not None:
+        stone = raised[1:-1, 1:-1] >= IN_MIN
+        colours[stone] = np.clip(np.rint(rock_tone(east, north, heights[1:-1, 1:-1], climb=0.8)), 0, 255).astype(np.uint8)[stone]
     return samples, heights.astype(np.float32), colours
 
 
