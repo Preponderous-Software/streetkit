@@ -25,14 +25,15 @@ covers `tile_size_m · 2^L` metres and has four children at level `L - 1`. Tile 
 `[ix·s, (ix+1)·s)` and north `[iy·s, (iy+1)·s)` with `s = tile_size_m · 2^L`. That uses the same global grid as
 v1, so the level-0 keys are unchanged.
 
-Each level keeps roughly the same bytes per tile:
+Each level keeps roughly the same bytes per tile. Level 0 has `cell_m` of 2 m and 251 samples a side; every level above has
+126 (half the cells of a side), so the cell of level `L` is `cell_m · 2^(L+1)`:
 
 | Level | Tile size | Terrain cell | Buildings | Trees |
 |---|---|---|---|---|
 | 0 | 500 m | `cell_m` | full detail (roof fits, windows, shop fronts) | every tree |
-| 1 | 1 km | 2 × | roofs and walls, no windows or trim; roads and paths painted into the ground colour | trees ≥ 6 m |
-| 2 | 2 km | 4 × | one flat-roofed box a footprint, at the mean roof height; footprints under 40 m² dropped | one tree per 8 m square |
-| 3+ | 4 km+ | 8 ×+ | the same boxes, and only those of at least 40 m² × 4^(L-2) (160 m² at level 3) | none; the ground colour carries the woods |
+| 1 | 1 km | 4 × | roofs and walls, no windows or trim; roads and paths painted into the ground colour | trees ≥ 6 m |
+| 2 | 2 km | 8 × | one flat-roofed box a footprint, at the mean roof height; footprints under 40 m² dropped | one tree per 8 m square |
+| 3+ | 4 km+ | 16 ×+ | the same boxes, and only those of at least 40 m² × 4^(L-2) (160 m² at level 3) | none; the ground colour carries the woods |
 
 The top level is the smallest one that covers the whole area in a single tile, and it replaces the v1 overview.
 Where a quadrant of a tile has no children below it, the coarse tile still has ground there (the nearest samples,
@@ -40,9 +41,12 @@ extended), since its terrain is one grid; the children mask tells the client the
 
 How the writer (`streetkit/core/lod.py`) makes a level from the one below it:
 
-- **Terrain.** Every other sample, so the parent has the same sample count over twice the size. The one extra sample
-  all round that normals need comes from the neighbouring tiles of the level below. Colours are the mean of each
-  2 × 2 block.
+- **Terrain.** Level 1 takes every fourth sample of the four level 0 tiles under it: a quarter of the samples (half a
+  side) over twice the size, which is what a city's first views are made of (the ground was about half of a coarse
+  tile's bytes). Levels above take every other sample, so they keep that count over twice the size.
+  `COARSE_TERRAIN_LEVEL` in `core/lod.py` names the level that decimates. The one extra sample all round that normals
+  need comes from the neighbouring tiles of the level below, one coarse sample out. Colours are the mean of each block
+  of the same size (4 × 4 at level 1, then 2 × 2).
 - **Roads and paths.** At level 1 their quads are painted into the ground colours (a road is two or three samples
   wide there) and the meshes go. Levels above carry them only as colour.
 - **Buildings.** Level 1 drops the window faces (the glass colour) and wall faces under 0.5 m (cornices and trim).
@@ -59,10 +63,12 @@ How the writer (`streetkit/core/lod.py`) makes a level from the one below it:
 **Geometric error:** each tile records the largest error (in metres) of its simplified geometry against level 0.
 The client refines a tile when its projected error exceeds a pixel threshold. That is the same rule as 3D Tiles,
 so exporting to 3D Tiles stays a direct mapping. Level 0 has none. The writer bounds it from the level below:
-`max(cell / 2, max(terrain, buildings) + largest error of the children)`, where `terrain` is how far the new ground
+`max(floor, max(terrain, buildings) + largest error of the children)`, where `terrain` is how far the new ground
 lies from the old by linear interpolation of the samples, and `buildings` is how far the roof lies from its box over
-95% of the roof area of the tile (spires and towers make up the rest, and are not drawn at that level). The half-cell
-floor stands for the small things dropped (trees, trim) and keeps the error rising with the level.
+95% of the roof area of the tile (spires and towers make up the rest, and are not drawn at that level). The floor is half
+the cell a tile would have with the full 251 samples (`size / 250 / 2`), not its real cell: it stands for the small things
+dropped (trees, trim) and keeps the error rising with the level, while the ground that fewer samples lose is counted in
+`terrain`, so thinning the ground raises the error only where it costs something.
 
 ## Content addressing
 
@@ -188,6 +194,13 @@ Native games use `DirectoryTileSource`.
 1. Refine a tile when its screen-space error exceeds the threshold and all of its existing children are known. The
    error is `geometric_error · viewport_height / (2 · distance · tan(fov / 2))`, with `distance` from the camera to the
    tile's bounding box (zero inside it, which counts as infinite error).
+   A tile whose bounding box lies wholly outside the view frustum (the four side planes of the camera: `LodView::look`, a
+   forward and an up vector, with the vertical field of view and the aspect) is not refined, whatever its error. It stays
+   in the cut at the level where the walk first found it out of sight, so the land behind the camera is drawn from a few
+   coarse tiles instead of none: turning round never shows a hole, only coarse tiles that refine as they swing into view,
+   and the finer tiles already in memory stay drawn until the coarse one is ready (item 6). The camera's own tile is
+   never culled, and a view with no `look` culls nothing. `planLod` stays a pure function of the tree, the view and the
+   ready set; the near and far planes are not tested, since distance is already what the error measures.
 2. Keep a parent drawn until all four children are ready, so nothing pops out.
 3. Load in order of screen-space error, highest first. A tile is ranked by the error of the parent that asked for it
    (its own error is 0 at level 0), or its own when it has no parent.
@@ -206,33 +219,54 @@ tiles the plan asks for (a few at a time, through any `TileSource`), uploads one
 shows the tiles the plan draws and hides those it wants but cannot yet draw (they are complete tiles waiting for their
 siblings), and drops what the cut no longer needs. A tile takes a mesh for each band of its ground, one each for buildings,
 roads and paths, and one for its skirt (`mesh_budget.h`: four besides the ground). Room for eight tiles is kept free in
-Strata's 256 meshes so that a tile can be replaced by its four children without a gap. Not yet in it: the night meshes.
+Strata's 256 meshes so that a tile can be replaced by its four children without a gap. `setLook` gives it the camera's
+direction for the frustum culling above (without it nothing is culled).
+
+The night meshes are Stream's (`tile_stream.h`): once `setWorld` has given it the world file's streets, each of the nearest
+`kBudgetNightTiles` level 0 tiles gets a mesh of lit windows and a mesh of lamp pools, `kBudgetNightMeshes` in all, which
+`drawCapacity` already keeps out of the ground's share of the 256 meshes. A tile's lamps are placed when it gets its night
+meshes, along the streets inside the tile, at most `kMostLampsPerTile` (400), so every tile near the player has its own
+however big the city (v1 Stream still places one capped set for its map). When the slots are taken a level 0 tile that
+arrives nearer than the farthest one takes that one's night meshes; the farthest tile may get them again later. They are
+faded in by the alpha of two small textures as `setNightLevel` rises, and moved out of sight by day. Coarser tiles have no windows or lamps, so a tile gets its night meshes when it is a level 0 tile, from the buildings it
+holds at that moment. The textures and the glow mesh call are shared with Stream (`night_textures.h`).
 
 ## Measured
 
 Old Town Walk's sample (16 level 0 tiles, 5 levels, built with the default 16 px threshold, `lod_view`, a camera at its
-start; every tile of the cut counted, all round the camera, as nothing is culled yet):
+start; every tile of the cut counted, all round the camera, so before frustum culling). Format v2 as first written, then
+with the ground thinned from level 1 (`COARSE_TERRAIN_LEVEL`):
 
-| | `compression none` | `compression zstd` |
-|---|---|---|
-| whole set | 60.8 MB | 18.2 MB |
-| top tile alone (first picture, from 1 km) | 822 KB | 127 KB |
-| cut from 300 m up | 8.1 MB | 2.2 MB |
-| cut from street level | 23.0 MB | 6.9 MB |
-| world file | 60.5 KB | 16.7 KB |
+| | `none`, was | `none` | `zstd`, was | `zstd` |
+|---|---|---|---|---|
+| whole set | 60.8 MB | 55.0 MB | 18.2 MB | 17.3 MB |
+| top tile alone (first picture, from 1 km) | 822 KB | 464 KB | 127 KB | 104 KB |
+| cut from 300 m up | 8.1 MB | 6.0 MB | 2.2 MB | 1.7 MB |
+| cut from street level | 23.0 MB | 21.5 MB | 6.9 MB | 6.7 MB |
+| world file | 60.5 KB | 60.5 KB | 16.7 KB | 16.7 KB |
 
-A scripted flight from 1 km to street level (`test_stream_v2`) fetches 8.8 MB of zstd tiles in all: the cut at the bottom,
-and the coarser tiles that were drawn on the way. On a whole city (about 900 level 0 tiles, 10 levels) the same flight from
-3 km fetches 18.7 MB; the whole set, all ten levels, is 450 MB under zstd, against about 950 MB for the level 0 tiles alone in
-format v1. The ground grid is about half of a coarse tile (220 to 260 KB of 450 to 490 KB at levels 2 and 3), so most of the
-cut's weight at 3 km is ground; a 32 px threshold takes the whole-city cut from 7.7 MB to 4.2 MB at 300 m and from 5.6 MB to
-2.9 MB at 3 km.
+A scripted flight from 1 km to street level (`test_stream_v2`, with the frustum culling on) fetches
+8.2 MB of zstd tiles in all, against 8.8 MB before: the cut at the bottom, and the coarser tiles that were drawn on the way.
+
+Fort Collins (889 level 0 tiles, 10 levels, zstd), the camera at the start, `lod_view` at 16 px unless said:
+
+| Cut | was | thinned ground | thinned, looking north 30 degrees down (culled) |
+|---|---|---|---|
+| from 3 km | 5.6 MB | 3.4 MB | 1.7 MB |
+| from 1 km | 6.4 MB | 3.9 MB | 2.2 MB |
+| from 300 m | 7.7 MB | 6.1 MB | 4.4 MB |
+| from 3 km, 32 px | 2.9 MB | 0.8 MB | |
+| from 300 m, 32 px | 4.2 MB | 3.5 MB | |
+| from street level (30 m) | 14.2 MB | 11.1 MB | |
+| whole set, all levels | 456 MB | 420 MB | |
+
+Culled, the 300 m cut was 4.9 MB before the ground was thinned. What is left at 300 m is the near field: four level 1
+tiles of about 420 KB each lie under the camera, where the buildings and the ground need the detail, and the drawn tiles
+behind the camera (kept coarse, not dropped) are the rest. The flight on the whole city from 3 km (18.7 MB before) was not
+re-run.
 
 ## Open questions
 
-- **Ground samples at the top levels.** Every level keeps 251 samples a side, so a 4 km tile has 16 m cells and the same
-  bytes of ground as a 500 m one. Fewer samples above level 2, with the geometric error raised to match, would halve the
-  first view of a city; `coarser_terrain` assumes equal counts, so it is not a small change.
 - **Merged blocks at levels 3 and up.** The writer drops the small footprints and keeps boxes. A footprint union per
   city block would keep dense districts as solid masses; Shapely is the likely dependency, as an optional extra.
 - **Ridge roofs on boxes** at levels 2 and up.
