@@ -9,6 +9,7 @@
 #include "bike_view.h"
 #include "exe_dir.h"
 #include "places.h"
+#include "plain_text.h"
 #include "night.h"
 #include "streaming.h"
 #include "mesh_budget.h"
@@ -697,6 +698,14 @@ static void testMeshBudget() {
     CHECK(terrainBandsFor(6, 0, kLimit, kReserved) >= 1 && terrainBandsFor(6, 1000, kLimit, kReserved) == 1);
 }
 
+static void testPlainText() {
+    CHECK(streetkit::plainText("Old Town Square") == "Old Town Square");
+    CHECK(streetkit::plainText("Hanaka\u02bb\u014d\u02bb\u014d") == "Hanaka'o'o");
+    CHECK(streetkit::plainText("K\u0101\u02bbanapali") == "Ka'anapali");
+    CHECK(streetkit::plainText("\u4e2d") == "?");       // a letter it does not know is one mark, not three
+    CHECK(streetkit::plainText("a\xC4") == "a?");       // cut off in the middle of a letter
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) tilesDir = argv[1];
     testFindTiles();
@@ -710,6 +719,7 @@ int main(int argc, char** argv) {
     testFiles();
     testStreets();
     testPlaces();
+    testPlainText();
     testNight();
     testBike();
     testTreesNear();

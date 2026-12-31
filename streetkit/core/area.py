@@ -24,6 +24,7 @@ def utm_epsg(lon: float, lat: float) -> int:
 
 
 ROOF_SOURCES = ("grid", "planes")
+NAMES = ("", "unicode")
 STYLES = ("", "cyclades", "tropical")
 
 
@@ -52,6 +53,7 @@ class Area:
     ground: str = ""                      # "dry" grows tan foothills grass instead of lawn green (core/terrain.py)
     style: str = ""                       # "cyclades": a whitewashed island village and its sea (core/cyclades.py); "tropical": a resort coast (core/tropical.py)
     rock_surface: str = ""                # "lidar" puts mapped rock back at the lidar's height (core/rocks.py, docs/MOUNTAINS.md)
+    names: str = ""                       # "unicode" lets place names keep letters outside ASCII, for a viewer that can draw them
     projection: Projection | None = field(default=None, compare=False, repr=False)   # set by the composition root
 
     def __post_init__(self):
@@ -68,7 +70,7 @@ class Area:
                    roofs=d.get("roofs", "grid"), osm_block_m=float(d.get("osm_block_m", 1000.0)),
                    elevation=d.get("elevation", "3dep"), lidar=d.get("lidar", "usgs"),
                    roads=d.get("roads", ""), marking_style=d.get("marking_style", ""), terrain=d.get("terrain", ""),
-                   ground=d.get("ground", ""), style=d.get("style", ""), rock_surface=d.get("rock_surface", ""),
+                   ground=d.get("ground", ""), style=d.get("style", ""), rock_surface=d.get("rock_surface", ""), names=d.get("names", ""),
                    eras=parse_eras(d["eras"]) if "eras" in d else ())
         if area.roofs not in ROOF_SOURCES:
             raise ValueError(f'"roofs" is one of {ROOF_SOURCES}, not {area.roofs!r}')
@@ -80,6 +82,8 @@ class Area:
             raise ValueError(f'"style" is one of {STYLES}, not {area.style!r}')
         if area.rock_surface not in SURFACES:
             raise ValueError(f'"rock_surface" is one of {SURFACES}, not {area.rock_surface!r}')
+        if area.names not in NAMES:
+            raise ValueError(f'"names" is one of {NAMES}, not {area.names!r}')
         if area.rock_surface and area.terrain != "mountain":
             raise ValueError('"rock_surface" needs "terrain": "mountain"')
         return area.projected_by(projection_for(area.epsg)) if projection_for else area

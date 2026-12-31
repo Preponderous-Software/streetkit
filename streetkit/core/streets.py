@@ -90,12 +90,13 @@ def load_places(path: Path) -> list:
 
 def place_lines(area: Area, places: list) -> list:
     """The manifest's `place` lines, one for each place on the map. A place is `name|sentence` after its position: names
-    have spaces, and the viewer puts both straight into JSON and on screen, so they stay plain ASCII."""
+    have spaces, and the viewer puts both straight into JSON and on screen, so they stay plain ASCII unless the area says
+    `"names": "unicode"`: then the game draws them itself, or by way of include/streetkit/plain_text.h."""
     west, south, east, north = area.bounds()
     lines = []
     for place in places:
         words = place["name"] + place["sentence"]
-        if not words.isprintable() or not words.isascii() or set(words) & set('|"\\'):
+        if not words.isprintable() or not (words.isascii() or area.names == "unicode") or set(words) & set('|"\\'):
             raise ValueError(f"not plain text: {place['name']}")
         e, n = area.projection.to_projected(float(place["lon"]), float(place["lat"]))
         if west <= e <= east and south <= n <= north:

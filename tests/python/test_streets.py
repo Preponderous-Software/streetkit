@@ -34,6 +34,23 @@ def test_a_place_must_be_plain_text(name):
         place_lines(Area.load(AREA), [{"name": name, "lat": "40.5877", "lon": "-105.0761", "sentence": "Words."}])
 
 
+def test_names_keep_their_own_letters_when_the_area_asks():
+    from dataclasses import replace
+    area = replace(Area.load(AREA), names="unicode")
+    place = {"name": "Hanaka\u02bb\u014d\u02bb\u014d", "lat": "40.5877", "lon": "-105.0761", "sentence": "Words."}
+    assert place_lines(area, [place])[0].endswith("Hanaka\u02bb\u014d\u02bb\u014d|Words.")
+    with pytest.raises(ValueError):
+        place_lines(area, [{**place, "name": "A|B"}])
+
+
+def test_an_area_names_only_known_ways_of_writing(tmp_path):
+    import json
+    path = tmp_path / "area.json"
+    path.write_text(json.dumps({**json.loads(AREA.read_text()), "names": "runes"}))
+    with pytest.raises(ValueError, match="names"):
+        Area.load(path)
+
+
 def test_a_place_line_survives_the_manifest(tmp_path):
     area = Area.load(AREA)
     path = tmp_path / "manifest.txt"
