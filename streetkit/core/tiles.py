@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import cyclades, tropical
+from . import cyclades, tropical, tropical_trees
 from .cyclades_lanes import lane_faces
 from .cyclades_terraces import Terrace, carve, floor_of
 from .area import Area, tile_north_west, tile_of
@@ -266,11 +266,23 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
     conifer_palette = [(78, 116, 66), (70, 108, 70), (86, 120, 72), (64, 104, 78), (92, 124, 70)]   # ponderosa and Douglas fir greens
     stands = Stands(osm, default_conifer=area.terrain == "mountain" and area.style != "cyclades")
     mapped = []
+    palms = area.style == "tropical"
+    if palms and lidar is None:      # the survey sees the trees of a row; without one the map's rows are planted
+        for f in osm.lines:
+            for e, n in tropical_trees.row_points(f.line) if f.tags.get("natural") == "tree_row" else ():
+                key = _inside(e, n, area, keys)
+                if key is not None:
+                    tiles[key].trees.append(tropical_trees.tree(ground, e, n, None, None, f"{e:.0f},{n:.0f}", f.tags))
     for f in osm.points:
         if f.tags.get("natural") != "tree":
             continue
         key = _inside(*f.point, area, keys)
         if key is None:
+            continue
+        if palms:
+            height = parse_length(f.tags.get("height")) or (mapped_height(lidar, *f.point) if lidar else None)
+            tiles[key].trees.append(tropical_trees.tree(ground, *f.point, height, None, f.osm_id, f.tags))
+            mapped.append(f.point)
             continue
         height = parse_length(f.tags.get("height")) or (mapped_height(lidar, *f.point) if lidar else None) or (cyclades.TREE_HEIGHT if area.style == "cyclades" else 9.0)
         if stands.conifers(*np.array([[f.point[0]], [f.point[1]]]), [leaf_class(f.tags)])[0]:
@@ -311,6 +323,9 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
                  and _inside(e, n, area, keys) is not None]
         conifer = stands.conifers([t[0] for t in found], [t[1] for t in found])
         for (e, n, height, crown), is_conifer in zip(found, conifer):
+            if palms:
+                tiles[_inside(e, n, area, keys)].trees.append(tropical_trees.tree(ground, e, n, height, crown, f"{e:.0f},{n:.0f}"))
+                continue
             tree = (e, n, height, pick(palette, f"{e:.0f},{n:.0f}"), crown)
             if is_conifer:
                 tree = (e, n, height, pick(conifer_palette, f"{e:.0f},{n:.0f}"), min(crown, height * CONIFER_CROWN), True)

@@ -23,7 +23,9 @@ constexpr float kJuniperHeight = 6.0f;   // a conifer lower than this is a junip
 constexpr int kJuniperLumps = 4;
 constexpr float kJuniperSage[3] = {0.34f, 0.40f, 0.30f};   // the dusty grey-green of juniper foliage
 
-// Marks the items of a conifer, which keeps its needles whatever the season (weather.h). Strata's primitives are opaque and
+constexpr float kPalmTrunkWidth = 0.32f;
+
+// Marks the items of a tree that is green whatever the season (weather.h): a conifer, a palm, a tropical tree. Strata's primitives are opaque and
 // carry the alpha without using it, and it clamps to 1 on the way out.
 constexpr float kEvergreenAlpha = 1.001f;
 inline bool isEvergreen(const StrataRenderItem& item) { return item.color[3] == kEvergreenAlpha; }
@@ -38,6 +40,20 @@ inline float treeHash(float x, float z) {
 
 inline void appendTreeItems(const Tree& t, float offsetX, float offsetZ, std::vector<StrataRenderItem>& out) {
     const float x = t.x + offsetX, z = t.z + offsetZ;
+    if (t.palm()) {   // where palms.h cannot draw it: a bare trunk with a flat tuft on top
+        const float r = t.crownRadius(), tuft = r * 0.7f, trunk = t.height - tuft * 0.5f;
+        out.push_back({STRATA_PRIMITIVE_CYLINDER, {x, t.y + trunk * 0.5f, z}, {kPalmTrunkWidth, trunk * 0.5f, kPalmTrunkWidth}, {0.21f, 0.165f, 0.12f, 1}});
+        out.push_back({STRATA_PRIMITIVE_SPHERE, {x, t.y + t.height - tuft * 0.5f, z}, {r * 1.7f, tuft, r * 1.7f}, {t.r, t.g, t.b, kEvergreenAlpha}});
+        return;
+    }
+    if (t.shape == TreeShape::Evergreen) {   // a monkeypod's umbrella: broad and flat, two layers of it on a trunk that shows
+        const float crown = std::min(t.height * 0.62f, t.crownRadius() * 1.3f), wide = t.crownRadius() * 2, tone = 0.88f + 0.24f * treeHash(t.x, t.z);
+        const float trunk = t.height - crown * 0.6f, thick = std::max(kTrunkRadius, t.height * 0.05f);
+        out.push_back({STRATA_PRIMITIVE_CYLINDER, {x, t.y + trunk * 0.5f, z}, {thick, trunk * 0.5f, thick}, {0.12f, 0.085f, 0.055f, 1}});
+        out.push_back({STRATA_PRIMITIVE_SPHERE, {x, t.y + t.height - crown * 0.62f, z}, {wide, crown * 0.76f, wide}, {t.r * tone * 0.85f, t.g * tone * 0.85f, t.b * tone * 0.85f, kEvergreenAlpha}});
+        out.push_back({STRATA_PRIMITIVE_SPHERE, {x, t.y + t.height - crown * 0.36f, z}, {wide * 0.74f, crown * 0.72f, wide * 0.74f}, {t.r * tone, t.g * tone, t.b * tone, kEvergreenAlpha}});
+        return;
+    }
     if (!t.conifer()) {
         const float trunk = t.height * 0.45f, crown = t.height * 0.7f;
         out.push_back({STRATA_PRIMITIVE_CYLINDER, {x, t.y + trunk * 0.5f, z}, {kTrunkRadius, trunk * 0.5f, kTrunkRadius}, {0.105f, 0.065f, 0.034f, 1}});

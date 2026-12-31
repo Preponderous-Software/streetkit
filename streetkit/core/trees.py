@@ -15,6 +15,7 @@ LEAFY = 0.3            # share of split returns that says leaves
 SPACING = 0.22         # a treetop clears this share of its height of any higher one, so one crown is one tree
 MAPPED_REACH = 3.0     # a mapped tree takes the highest canopy within this many metres
 CONIFER_CROWN = 0.15   # a conifer's crown is a narrow cone: its radius is at most this share of its height
+BALL, CONIFER, PALM, EVERGREEN = 0, 1, 2, 3   # a tree's shape, the last item of a Tile's tree; EVERGREEN is a broad tropical tree
 WOOD_TAGS = (("natural", "wood"), ("landuse", "forest"))
 LEAF_CLASSES = {"needleleaved": 1, "coniferous": 1, "broadleaved": 0, "deciduous": 0, "mixed": 2}   # 2: both, by position
 

@@ -2,10 +2,14 @@ import numpy as np
 
 from streetkit.adapters.osm_xml_file import sanitize
 from streetkit.adapters.streetkit_tiles import StreetkitTiles
+from streetkit.adapters.streetkit_tiles_v2 import HEADER as V2_HEADER, encode_tile, read_v1_tile
 from streetkit.build import build_all
-from streetkit.core import tropical, tropical_shore
+from streetkit.core import lod, tropical, tropical_shore
 from streetkit.core.osm_model import Feature, OsmData
 from streetkit.core.tiles import build_overview, build_tiles, painted_areas, terrain_grids
+from streetkit.core.trees import CONIFER, EVERGREEN, PALM
+from streetkit.core.tropical_trees import shape_of
+from streetkit.export.tile_reader import read_tile
 from test_tropical_unchanged import Coast, box, coast, coast_map
 
 
@@ -100,3 +104,42 @@ def test_sanitize_keeps_golf_and_what_is_planted(tmp_path):
     assert "Cocos" not in plain.read_text() and "golf" not in plain.read_text()
     assert "Cocos" in kept.read_text() and "fairway" in kept.read_text()
     assert "Somewhere" not in kept.read_text() and "operator" not in kept.read_text()
+
+
+def test_palms_go_by_the_map_then_by_their_shape_then_by_where_they_stand():
+    ground = tropical.ground_of(coast(style="tropical"), coast_map(), Coast())
+    by_sea, slope = (180.0, 200.0), (480.0, 480.0)
+    shape = lambda at, height, crown, **tags: shape_of(ground, *at, height, crown, tags)
+    assert shape(by_sea, 14.0, 6.0, genus="Cocos") == PALM and shape(by_sea, 14.0, 2.6, species="Samanea saman") == EVERGREEN
+    assert shape(by_sea, 14.0, 2.6, leaf_type="broadleaved") == EVERGREEN and shape(slope, 14.0, 2.6, leaf_type="needleleaved") == CONIFER
+    assert shape(by_sea, 14.0, 2.6) == PALM and shape(by_sea, 14.0, 7.0) == EVERGREEN
+    assert shape(by_sea, 3.0, 0.7) == EVERGREEN                                     # a shrub
+    assert shape(slope, 14.0, 2.6) == EVERGREEN                                     # nobody plants palms up there
+    lots = [shape_of(ground, 170.0 + i, 200.0 + 3 * i, 11.0, None) for i in range(40)]
+    assert 20 <= lots.count(PALM) < 40
+
+
+def test_a_tree_row_is_planted_where_there_is_no_lidar():
+    osm = OsmData(lines=[Feature("w1", {"natural": "tree_row"}, line=np.array([[180.0, 100.0], [180.0, 170.0]]))])
+    trees = build_tiles(coast(style="tropical"), osm, Coast())[0][(0, 0)].trees
+    assert len(trees) == 11 and {t[5] for t in trees} <= {PALM, EVERGREEN}
+
+
+def test_a_tile_says_which_trees_are_palms_and_an_older_reader_still_reads_it(tmp_path):
+    build_all(coast(style="tropical"), coast_map(), Coast(), StreetkitTiles(tmp_path))
+    data = (tmp_path / "0_0.tile").read_bytes()
+    tile = read_v1_tile(data)
+    assert len(tile.trees) == 2 and tile.tree_shapes[1] == 0 and tile.trees[1, 4] < 0    # the needleleaved one is a conifer
+    assert tile.tree_shapes[0] in (1, 2) and tile.trees[0, 4] > 0
+    assert data[-12:-8] == b"TSHP" and len(data) % 4 == 0
+    cut = read_v1_tile(data[:-12])                                                        # what a reader that stops at the trees sees
+    assert (cut.trees == tile.trees).all() and not cut.tree_shapes.any()
+    assert len(read_tile(tmp_path / "0_0.tile").trees) == 2                               # the exporters' reader
+    v2 = encode_tile(tile)
+    assert V2_HEADER.unpack_from(v2)[-1] == 1 and v2.endswith(data[-12:])
+
+
+def test_a_far_cluster_is_a_palm_when_most_of_its_trees_are():
+    row = lambda x, shape: [x, 0.0, 1.0, 12.0, 2.5, 0.3, 0.4, 0.2, shape]
+    trees = np.array([row(1, 1), row(2, 1), row(3, 0), row(40, 2)], np.float32)
+    assert lod.thin_trees(trees, 2)[:, 8].tolist() == [1, 2] and lod.thin_trees(trees[:, :8], 2).shape == (2, 8)

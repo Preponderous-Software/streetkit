@@ -432,6 +432,56 @@ void testConifers() {
     CHECK(a[3].color[1] != b[3].color[1] && a[3].color[1] == again[3].color[1]);
 }
 
+// A palm needs no GPU to be measured: it stands as tall as its tree, leans only a little and costs less than one ball of leaves.
+void testPalmShape() {
+    Tree t{10, 2, 20, 12, 2.6f, 0.1f, 0.4f, 0.1f};
+    t.shape = TreeShape::Palm;
+    const Palm palm = palmOf(t, 100, 200), again = palmOf(t, 100, 200);
+    CHECK(palm.x == 110 && palm.z == 220 && palm.turn == again.turn && palm.lean == again.lean);
+    const std::array<float, 3> foot = palm.trunkAt(0), top = palm.trunkAt(1);
+    CHECK(foot[0] == 0 && foot[1] == 0 && std::hypot(top[0], top[2]) < 0.17f * 12 && top[1] > 10 && top[1] < 12);
+    const PalmMesh trunk = palmTrunkMesh(), crown = palmCrownMesh(), far = palmFarMesh();
+    constexpr size_t kBall = 16 * 24 * 2;   // the triangles of Strata's sphere
+    CHECK(trunk.triangles() + crown.triangles() < kBall && far.triangles() < kBall / 6);
+    float low = 0, high = 0, wide = 0;
+    for (size_t i = 0; i < crown.positions.size(); i += 3) {
+        wide = std::max(wide, std::hypot(crown.positions[i], crown.positions[i + 2]));
+        low = std::min(low, crown.positions[i + 1]);
+        high = std::max(high, crown.positions[i + 1]);
+    }
+    CHECK(wide > 0.8f && wide < 1.25f && low < -0.4f && high > 0.25f && high < 0.7f);   // it reaches out about its radius and droops
+    std::vector<StrataRenderItem> items;   // for a Strata that cannot draw instances
+    appendTreeItems(t, 0, 0, items);
+    CHECK(items.size() == 2 && isEvergreen(items[1]));
+    t.shape = TreeShape::Evergreen;
+    items.clear();
+    appendTreeItems(t, 0, 0, items);
+    CHECK(items.size() == 3 && isEvergreen(items[1]) && isEvergreen(items[2]) && items[1].scale[0] > items[1].scale[1]);
+}
+
+// Palms are the engine's own instanced meshes: three of them however many palms there are, gone and placed again with their tiles.
+void testPalms(StrataEngine* e) {
+    World w;
+    const TileSource plain = w.source();
+    Stream s(e, w.manifest, kStart, config(60), [&](TileKey k, Tile& out, std::string* err) {
+        const TileFetch got = plain(k, out, err);
+        for (Tree& t : out.trees) t.shape = TreeShape::Palm;
+        return got;
+    });
+    CHECK(s.update(95, 50, 2, 0));                             // tile 0: 3 trees, tile 1: 4 trees
+    if (!PalmField::supported()) {
+        CHECK(s.trees().size() == (3 + 4) * 2);
+        return;
+    }
+    const int meshes = s.meshes();
+    CHECK(s.treesNear(95, 50, 300).empty() && s.palms().near() + s.palms().far() == 7 && s.palms().near() > 0);
+    CHECK(s.meshes() == meshes + 3);
+    s.treesNear(96, 50, 300);
+    CHECK(s.meshes() == meshes + 3);
+    CHECK(frame(e).size() > 0);
+    CHECK(s.treesNear(95, 50, 20).empty() && s.palms().near() + s.palms().far() < 7);
+}
+
 void testTrees(StrataEngine* e) {
     World w;
     Stream s(e, w.manifest, kStart, config(60), w.source());
@@ -878,6 +928,7 @@ void testHoliday(StrataEngine* e) {
 
 int main() {
     testConifers();
+    testPalmShape();
     bool have = false;
     {
         Engine probe;   // a context is current for the engine made last, so none is kept while another is in use
@@ -905,6 +956,7 @@ int main() {
     group(testMaxLoads);
     group(testAbandon);
     group(testTrees);
+    group(testPalms);
     group(testPendingAndFailed);
     group(testRestart);
     group(testWideViewFits);

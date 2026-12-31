@@ -235,6 +235,31 @@ void testExtensionsAreSkipped(DirectoryTileSource& source, const Loaded& loaded)
     CHECK(error == "truncated extension");
 }
 
+// The trees' shapes are such a block: a byte a tree. A shape from a later version is a plain tree.
+void testTreeShapes(DirectoryTileSource& source, const Loaded& loaded) {
+    for (const TileEntry& entry : loaded.tiles) {
+        const streetkit::Tile plain = readTile(source, entry);
+        if (plain.trees.empty()) continue;
+        for (const streetkit::Tree& t : plain.trees) CHECK(t.shape == streetkit::TreeShape::Plain);
+        std::vector<char> bytes;
+        CHECK(source.request(Blob::Tile, entry.hash, bytes) == Fetch::Ready);
+        const uint32_t one = 1, length = static_cast<uint32_t>((plain.trees.size() + 3) / 4 * 4);
+        std::memcpy(bytes.data() + 52, &one, 4);
+        for (const uint32_t v : {streetkit::kTreeShapes, length}) bytes.insert(bytes.end(), reinterpret_cast<const char*>(&v), reinterpret_cast<const char*>(&v) + 4);
+        const size_t at = bytes.size();
+        bytes.resize(at + length);
+        const streetkit::TreeShape shapes[3] = {streetkit::TreeShape::Palm, streetkit::TreeShape::Evergreen, streetkit::TreeShape::Plain};
+        for (size_t i = 0; i < plain.trees.size(); ++i) bytes[at + i] = i % 3 == 2 ? 9 : static_cast<char>(i % 3 + 1);
+        streetkit::Tile tile;
+        std::string error;
+        CHECK(streetkit::parseTile(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), tile, &error));
+        for (size_t i = 0; i < tile.trees.size(); ++i) CHECK(tile.trees[i].shape == shapes[i % 3]);
+        CHECK(tile.trees[0].x == plain.trees[0].x && tile.trees[0].crown == plain.trees[0].crown);
+        return;
+    }
+    CHECK(!"a tile with trees");
+}
+
 void testDamagedTilesAreRefused(DirectoryTileSource& source, const Loaded& loaded) {
     std::vector<char> bytes;
     CHECK(source.request(Blob::Tile, loaded.tiles[0].hash, bytes) == Fetch::Ready);
@@ -289,6 +314,7 @@ int main(int argc, char** argv) {
     testPlans(plain.loaded);
     testTilesRead(plain.source, plain.loaded);
     testExtensionsAreSkipped(plain.source, plain.loaded);
+    testTreeShapes(plain.source, plain.loaded);
     testDamagedTilesAreRefused(plain.source, plain.loaded);
     testWorld(plain.source, root);
 

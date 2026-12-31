@@ -584,6 +584,17 @@ static void testFiles() {
     CHECK(fromMemory.key == k && fromMemory.samples == t.samples && fromMemory.trees.size() == t.trees.size());
     CHECK(!streetkit::parseTile(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size() / 2, fromMemory, &err));
     CHECK(!streetkit::parseTile(reinterpret_cast<const uint8_t*>("not a tile at all"), 17, fromMemory, &err));
+    // Trees' shapes stand after the last tree of a v1 tile, which has no count of blocks; without them a tile is as it was.
+    if (!fromMemory.trees.empty()) {
+        for (const streetkit::Tree& t : fromMemory.trees) CHECK(t.shape == streetkit::TreeShape::Plain);
+        auto shaped = bytes;
+        const uint32_t block[2] = {streetkit::kTreeShapes, static_cast<uint32_t>((fromMemory.trees.size() + 3) / 4 * 4)};
+        shaped.insert(shaped.end(), reinterpret_cast<const char*>(block), reinterpret_cast<const char*>(block) + sizeof block);
+        shaped.insert(shaped.end(), block[1], 1);
+        streetkit::Tile palms;
+        CHECK(streetkit::parseTile(reinterpret_cast<const uint8_t*>(shaped.data()), shaped.size(), palms, &err));
+        CHECK(palms.trees.size() == fromMemory.trees.size() && palms.trees.back().palm());
+    }
     std::string ponderosaTile = bytes;   // the same bytes under Ponderosa's name for the format
     ponderosaTile.replace(0, 8, "PDRTILE1");
     CHECK(streetkit::parseTile(reinterpret_cast<const uint8_t*>(ponderosaTile.data()), ponderosaTile.size(), fromMemory, &err));

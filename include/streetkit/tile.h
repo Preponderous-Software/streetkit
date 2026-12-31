@@ -31,12 +31,22 @@ struct Footprint {
 };
 
 // A tree's crown is a width and a shape in one number: a conifer's is stored negative, so an older reader that takes it
-// for a width still draws a tree of that width, and tiles written before shapes existed are all broadleaf.
+// for a width still draws a tree of that width, and tiles written before shapes existed are all broadleaf. The shapes that
+// came later stand in a block of their own after the trees (kTreeShapes), which an older reader passes over: to it they
+// are broadleaf trees.
+enum class TreeShape : uint8_t { Plain = 0, Palm = 1, Evergreen = 2 };   // Evergreen: a broadleaf tree that is green all year
+
 struct Tree {
     float x, y, z, height, crown, r, g, b;
+    TreeShape shape = TreeShape::Plain;
+    bool palm() const { return shape == TreeShape::Palm; }
     bool conifer() const { return crown < 0; }
     float crownRadius() const { return std::fabs(crown); }
 };
+
+// The extension block that holds the trees' shapes, a byte a tree in the trees' order: "TSHP". Format v2 counts its blocks in
+// the header; in v1, which has no count, the block stands after the last tree.
+constexpr uint32_t kTreeShapes = 0x50485354;
 
 // What a tile draws as the mesh kinds the files use: 0 buildings, 1 roads, 2 paths, and in format v2 3, the skirt.
 constexpr uint32_t kMeshBuildings = 0, kMeshRoads = 1, kMeshPaths = 2, kMeshSkirt = 3;

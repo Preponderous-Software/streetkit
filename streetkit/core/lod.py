@@ -63,6 +63,7 @@ class TileContent:
     meshes: dict = field(default_factory=dict)       # kind -> MeshData
     footprints: list = field(default_factory=list)   # (k, 2) float32 x, z
     trees: np.ndarray = field(default_factory=lambda: np.zeros((0, 8), np.float32))   # x y z height crown r g b
+    tree_shapes: np.ndarray | None = None            # one uint8 a tree, as the tile stores them; None when all are 0
     error: float = 0.0
     children: int = 0
     min_height: float = 0.0
@@ -269,7 +270,8 @@ def paint_ribbons(colours: np.ndarray, ribbons: MeshData, cell: float) -> None:
 
 def thin_trees(trees: np.ndarray, level: int) -> np.ndarray:
     """Level 1: trees of at least 6 m. Level 2: one tree for each 8 m square, as tall as the tallest and as wide as the
-    crowns together, a cone if most of its trees are conifers. Above: none, the ground colour carries the woods."""
+    crowns together, a cone if most of its trees are conifers. Above: none, the ground colour carries the woods.
+    `trees` may have a ninth column, the tree's shape: a cluster takes the one most of its trees have."""
     if level > LAST_TREE_LEVEL or len(trees) == 0:
         return trees[:0]
     if level == 1:
@@ -277,7 +279,7 @@ def thin_trees(trees: np.ndarray, level: int) -> np.ndarray:
     cells = np.floor(trees[:, [0, 2]] / TREE_CLUSTER).astype(np.int64)
     _, group, count = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
     group = group.reshape(-1)
-    merged = np.zeros((len(count), 8), np.float64)
+    merged = np.zeros((len(count), trees.shape[1]), np.float64)
     np.add.at(merged, group, trees.astype(np.float64))
     mean = merged / count[:, None]
     mean[:, 3] = np.maximum.reduceat(trees[np.argsort(group, kind="stable"), 3], np.cumsum(count) - count)
@@ -287,7 +289,17 @@ def thin_trees(trees: np.ndarray, level: int) -> np.ndarray:
     conifers = np.zeros(len(count))
     np.add.at(conifers, group, (trees[:, 4] < 0).astype(np.float64))
     mean[conifers * 2 > count, 4] *= -1   # a conifer's crown is negative: a cluster is one when most of its trees are
+    if trees.shape[1] > 8:
+        votes = np.zeros((len(count), int(trees[:, 8].max()) + 1), np.int64)
+        np.add.at(votes, (group, trees[:, 8].astype(np.int64)), 1)
+        mean[:, 8] = votes.argmax(axis=1)
     return mean.astype(np.float32)
+
+
+def _with_shapes(t: TileContent) -> np.ndarray:
+    """A tile's trees with their shapes as a ninth column."""
+    shapes = np.zeros(len(t.trees), np.float32) if t.tree_shapes is None else t.tree_shapes
+    return np.column_stack([t.trees, shapes]).astype(np.float32)
 
 
 def _fill_forward(a: np.ndarray, axis: int) -> np.ndarray:
@@ -397,7 +409,7 @@ def coarsen(below: dict, level: int, ix: int, iy: int) -> TileContent:
         return (t.ix - 2 * ix) * t.size, (2 * iy + 1 - t.iy) * t.size
     mesh = lambda kind: merge_meshes([(t.meshes.get(kind, MeshData.empty()), *offsets(t)) for t in kids.values()])
     footprints = [r + np.array(offsets(t), np.float32) for t in kids.values() for r in t.footprints]
-    trees = np.concatenate([t.trees + np.array([offsets(t)[0], 0, offsets(t)[1], 0, 0, 0, 0, 0], np.float32) for t in kids.values()])
+    trees = np.concatenate([_with_shapes(t) + np.array([offsets(t)[0], 0, offsets(t)[1], 0, 0, 0, 0, 0, 0], np.float32) for t in kids.values()])
 
     meshes, building_deviation = {}, 0.0
     if level == 1:
@@ -417,8 +429,9 @@ def coarsen(below: dict, level: int, ix: int, iy: int) -> TileContent:
     full_cells = (sample.samples - 1) * (2 if sample.level >= COARSE_TERRAIN_LEVEL else 1)
     floor = size / full_cells / 2
     error = max(floor, max(terrain_deviation, building_deviation) + child_error)
-    return TileContent(level, ix, iy, size, cell, samples, heights, colours, meshes, footprints,
-                       thin_trees(trees, level), error, sum(1 << q for q in kids))
+    thinned = thin_trees(trees, level)
+    return TileContent(level, ix, iy, size, cell, samples, heights, colours, meshes, footprints, thinned[:, :8],
+                       thinned[:, 8].astype(np.uint8), error, sum(1 << q for q in kids))
 
 
 def height_range(t: TileContent) -> tuple:

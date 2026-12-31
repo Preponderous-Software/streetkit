@@ -4,13 +4,14 @@ reads the same layout.
 A tile's coordinates are local to its north-west corner, so precision does not depend on where on the map the
 tile is; the viewer adds the offset when it loads one. Heights are metres above the manifest's datum.
 
-    tile     := header heights colors mesh* footprint* tree*
+    tile     := header heights colors mesh* footprint* tree* [shapes]
     header   := "OTWTILE1" u32 version  i32 ix iy  f32 size cell  i32 samples meshes footprints trees
     heights  := (samples + 2)^2 f32, row by row from the north, with one extra sample all round for normals
     colors   := samples^2 sRGB bytes * 3, padded to 4 bytes
     mesh     := u32 kind  i32 vertices indices  xyz f32  normal i8[3]+pad  colour u8[3]+pad  index u16 or u32, padded
     footprint:= i32 points  x z f32
     tree     := x y z height crown r g b, f32     a conifer's crown is written negative
+    shapes   := "TSHP" u32 bytes  u8 a tree, padded to 4     only where a tree is a palm or a broadleaf that is green all year
 
 Indices are u16 when the mesh has fewer than 65536 vertices. Ponderosa wrote the same layout as "PDRTILE1", which
 the reader also accepts.
@@ -26,12 +27,15 @@ from pathlib import Path
 import numpy as np
 
 from ..core.area import Area, tile_north_west
+from ..core.trees import BALL, CONIFER, EVERGREEN, PALM
 from ..core.tiles import KINDS, Overview, Tile, terrain_grids
 
 MAGIC = b"OTWTILE1"
 VERSION = 1
 HEADER = struct.Struct("<8sIiiffiiii")
+LATER_SHAPES = {PALM: 1, EVERGREEN: 2}   # what a tile calls them (TreeShape in include/streetkit/tile.h)
 TREE = struct.Struct("<8f")
+TREE_SHAPES = b"TSHP"
 OVERVIEW_MAGIC = b"PDROVER1"     # the format's name from Ponderosa, where it began
 OVERVIEW_HEADER = struct.Struct("<8sIiifdd")
 OVERVIEW_FILE = "overview.bin"
@@ -73,12 +77,32 @@ def write_tile(path: Path, area: Area, tile: Tile, painted: list, dem, datum: fl
         for ring in tile.footprints:
             f.write(struct.pack("<i", len(ring)))
             f.write(np.column_stack((ring[:, 0] - tw, tn - ring[:, 1])).astype(np.float32).tobytes())
+        shapes = bytearray()
         for east, north, height, rgb, *shape in tile.trees:
             y = float(dem.height(east, north)) - datum
             radius = shape[0] if shape else height * 0.32
-            if len(shape) > 1 and shape[1]:
-                radius = -radius   # a conifer: the sign is the shape (include/streetkit/tile.h)
+            kind = int(shape[1]) if len(shape) > 1 else BALL
+            if kind == CONIFER:
+                radius = -radius   # the sign is the shape (include/streetkit/tile.h)
+            shapes.append(LATER_SHAPES.get(kind, 0))
             f.write(TREE.pack(east - tw, y, tn - north, height, radius, *[(c / 255) ** 2.2 for c in rgb]))
+        f.write(shapes_block(shapes))
+
+
+def shapes_block(shapes: bytes) -> bytes:
+    """The block that says which trees have a shape the crown's sign cannot, or nothing when none has: an older reader stops
+    at the last tree, and a tile without such trees is what it always was."""
+    if not any(shapes):
+        return b""
+    body = bytes(shapes) + b"\0" * (-len(shapes) % 4)
+    return TREE_SHAPES + struct.pack("<I", len(body)) + body
+
+
+def read_shapes(data: bytes, at: int, trees: int) -> np.ndarray:
+    """The shape of each tree from the block at `at`, zeros where the tile has none."""
+    if data[at:at + 4] != TREE_SHAPES:
+        return np.zeros(trees, np.uint8)
+    return np.frombuffer(data, np.uint8, trees, at + 8)
 
 
 def write_manifest(path: Path, area: Area, datum: float, sizes: dict, streets: list = (), overview: str = "") -> None:

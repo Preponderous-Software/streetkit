@@ -19,6 +19,7 @@
 #include "mesh_budget.h"
 #include "night.h"
 #include "night_textures.h"
+#include "palms.h"
 #include "streaming.h"
 #include "strata/strata.h"
 #include "terrain_mesh.h"
@@ -106,6 +107,9 @@ public:
         return true;
     }
 
+    // The palms last placed by treesNear.
+    const PalmField& palms() const { return palms_; }
+
     // After the GPU was lost: everything on it is gone, so the tiles are fetched and uploaded again.
     void restart(StrataEngine* engine) {
         engine_ = engine;
@@ -114,6 +118,7 @@ public:
         pending_.reset();
         solids_ = Solids{};
         trees_.clear();
+        palms_.forget();
         meshCount_ = 0;
         blocked_ = refused_ = false;
         textures_ = NightTextures{};
@@ -160,7 +165,9 @@ public:
     const Solids& solids() const { return solids_; }
     const std::vector<StrataRenderItem>& trees() const { return trees_; }
     // The trees within `reach` metres of (x, z): all of them is tens of thousands, and far ones are a few pixels.
+    // Palms are not among them: they are meshes of the engine's own, placed here for the same view.
     const std::vector<StrataRenderItem>& treesNear(float x, float z, float reach) {
+        showPalms(x, z, reach * kPalmReach);
         nearItems(trees_, x, z, kTreesFull, reach, near_);
         nearX_ = x;
         nearZ_ = z;
@@ -271,6 +278,7 @@ private:
         Tile tile;
         std::vector<uint32_t> ids, night;  // every mesh, and those that are only for the dark
         size_t treeBegin = 0, treeCount = 0;   // its range of Stream::trees_
+        std::vector<Palm> palms;
         size_t bulbs = 0;
         bool bigTree = false;
     };
@@ -721,6 +729,18 @@ private:
         }
     }
 
+    // Places the palms around the viewer. When there is no mesh left for them they wait: the next move or tile tries again.
+    void showPalms(float x, float z, float reach) {
+        if (!palmMeshes_ || !palms_.due(x, z, reach)) return;
+        const int before = palms_.meshes();
+        palms_.show(engine_, x, z, reach, [&](const auto& visit) {
+            for (const auto& entry : tiles_)
+                for (const Palm& p : entry.second.palms) visit(p);
+        });
+        meshCount_ += palms_.meshes() - before;
+        peakMeshes_ = std::max(peakMeshes_, meshCount_);
+    }
+
     // A tile's trees are kept as the items they draw as, one range of trees_ a tile, in the order the tiles came in.
     void addTrees(TileKey k, Loaded& l) {
         const auto t0 = Clock::now();
@@ -729,9 +749,14 @@ private:
         trees_.reserve(trees_.size() + l.tile.trees.size() * 2);
         for (const Tree& t : l.tile.trees) {
             if (underBigTree(t.x + ox, t.z + oz)) continue;
+            if (t.palm() && palmMeshes_) {
+                l.palms.push_back(palmOf(t, ox, oz));
+                continue;
+            }
             appendTreeItems(t, ox, oz, trees_);
         }
         l.treeCount = trees_.size() - l.treeBegin;
+        if (!l.palms.empty()) palms_.invalidate();
         times_.trees += msSince(t0);
     }
 
@@ -740,6 +765,7 @@ private:
         trees_.erase(trees_.begin() + static_cast<std::ptrdiff_t>(l.treeBegin), trees_.begin() + static_cast<std::ptrdiff_t>(l.treeBegin + l.treeCount));
         for (auto& entry : tiles_)
             if (entry.second.treeBegin > l.treeBegin) entry.second.treeBegin -= l.treeCount;
+        if (!l.palms.empty()) palms_.invalidate();
         times_.trees += msSince(t0);
     }
 
@@ -754,6 +780,8 @@ private:
     std::vector<StrataRenderItem> trees_, near_, dressed_;
     std::vector<StrataWideLineVertex> branches_;
     float nearX_ = 0, nearZ_ = 0;
+    PalmField palms_;
+    const bool palmMeshes_ = PalmField::supported();
     std::optional<Conditions> conditions_;   // none until a game sets them: trees are then drawn as the tiles have them
     GroundLook look_;
     std::set<TileKey> stale_;   // loaded tiles painted for an older look

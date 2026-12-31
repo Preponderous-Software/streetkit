@@ -256,7 +256,8 @@ bool readBody(Reader& r, Tile& t, int32_t meshCount, int32_t footprintCount, int
         r.array(f.xz, static_cast<size_t>(points) * 2);
     }
     t.trees.resize(static_cast<size_t>(treeCount));
-    for (Tree& tree : t.trees) tree = r.get<Tree>();
+    for (Tree& tree : t.trees)
+        for (float* v : {&tree.x, &tree.y, &tree.z, &tree.height, &tree.crown, &tree.r, &tree.g, &tree.b}) *v = r.get<float>();
     return r.ok || fail("truncated");
 }
 
@@ -302,17 +303,20 @@ bool readHeaderV2(Reader& r, Tile& t, int32_t& meshes, int32_t& footprints, int3
     return true;
 }
 
-// Extension blocks are `u32 tag, u32 bytes, bytes`; none is known yet, so each is skipped by its length.
-bool skipExtensions(Reader& r, int32_t count, std::string* error) {
+// Extension blocks are `u32 tag, u32 bytes, bytes`; one that is not known is skipped by its length.
+bool readExtensions(Reader& r, int32_t count, Tile& t, std::string* error) {
     for (int32_t i = 0; i < count; ++i) {
-        r.get<uint32_t>();
+        const auto tag = r.get<uint32_t>();
         const auto length = r.get<uint32_t>();
-        std::vector<uint8_t> skipped;
-        r.array(skipped, length);
+        std::vector<uint8_t> bytes;
+        r.array(bytes, length);
         if (!r.ok) {
             if (error) *error = "truncated extension";
             return false;
         }
+        if (tag != kTreeShapes) continue;
+        for (size_t k = 0; k < std::min(t.trees.size(), bytes.size()); ++k)   // a shape from a later version is a plain tree
+            if (bytes[k] <= static_cast<uint8_t>(TreeShape::Evergreen)) t.trees[k].shape = static_cast<TreeShape>(bytes[k]);
     }
     return true;
 }
@@ -336,15 +340,19 @@ bool parseTile(const uint8_t* data, size_t size, Tile& t, std::string* error) {
     if (!r.bytes(magic, 8)) return fail("not a tile");
     int32_t meshes = 0, footprints = 0, trees = 0, extensions = 0;
     Tile parsed;
+    bool v1 = false;
     // PDRTILE1 is the same layout under Ponderosa's name, so tiles it built before streetkit still load.
     if (std::memcmp(magic, "OTWTILE1", 8) == 0 || std::memcmp(magic, "PDRTILE1", 8) == 0) {
         if (!readHeaderV1(r, parsed, meshes, footprints, trees, error)) return false;
+        v1 = true;
     } else if (std::memcmp(magic, "SKTILE02", 8) == 0) {
         if (!readHeaderV2(r, parsed, meshes, footprints, trees, extensions, error)) return false;
     } else {
         return fail("not a tile");
     }
-    if (!readBody(r, parsed, meshes, footprints, trees, error) || !skipExtensions(r, extensions, error)) return false;
+    if (!readBody(r, parsed, meshes, footprints, trees, error)) return false;
+    if (v1) extensions = r.left > 0 ? 1 : 0;
+    if (!readExtensions(r, extensions, parsed, error)) return false;
     t = std::move(parsed);
     return true;
 }

@@ -20,7 +20,8 @@ import numpy as np
 from ..core.area import Area
 from ..core.lod import BUILDINGS, KINDS, PATHS, ROADS, SKIRT, MeshData, TileContent, skirt
 from ..core.tiles import Overview, Tile
-from .streetkit_tiles import HEADER as V1_HEADER, MAGIC as V1_MAGIC, TREE, StreetkitTiles, read_manifest, tile_name
+from .streetkit_tiles import (HEADER as V1_HEADER, MAGIC as V1_MAGIC, TREE, StreetkitTiles, read_manifest, read_shapes,
+                              shapes_block, tile_name)
 
 MAGIC = b"SKTILE02"
 VERSION = 2
@@ -92,7 +93,7 @@ def read_v1_tile(data: bytes) -> TileContent:
         rings.append(np.frombuffer(data, np.float32, points * 2, at).reshape(-1, 2))
         at += points * 8
     tree = np.frombuffer(data, np.float32, trees * 8, at).reshape(-1, 8)
-    return TileContent(0, ix, iy, size, cell, samples, heights, colours, parts, rings, tree)
+    return TileContent(0, ix, iy, size, cell, samples, heights, colours, parts, rings, tree, read_shapes(data, at + tree.nbytes, trees))
 
 
 def read_v1_tiles(folder: Path) -> tuple:
@@ -115,14 +116,15 @@ def _mesh_bytes(kind: int, m: MeshData) -> bytes:
 
 def encode_tile(t: TileContent) -> bytes:
     """The tile's bytes, its skirt included. The same content always gives the same bytes."""
+    shapes = shapes_block(b"" if t.tree_shapes is None else t.tree_shapes.tobytes())
     meshes = [(k, t.meshes[k]) for k in (BUILDINGS, ROADS, PATHS) if k in t.meshes and len(t.meshes[k])] + [(SKIRT, skirt(t))]
     colours = t.colours.astype(np.uint8)
     out = [HEADER.pack(MAGIC, VERSION, t.level, t.ix, t.iy, t.size, t.cell, t.error, t.samples, len(meshes),
-                       len(t.footprints), len(t.trees), 0),
+                       len(t.footprints), len(t.trees), 1 if shapes else 0),
            t.heights.astype(np.float32).tobytes(), colours.tobytes(), b"\0" * (-colours.size % 4)]
     out += [_mesh_bytes(k, m) for k, m in meshes]
     out += [struct.pack("<i", len(r)) + r.astype(np.float32).tobytes() for r in t.footprints]
-    out.append(t.trees.astype(np.float32).tobytes())
+    out.append(t.trees.astype(np.float32).tobytes() + shapes)
     return b"".join(out)
 
 
