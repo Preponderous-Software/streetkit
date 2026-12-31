@@ -1,0 +1,102 @@
+import numpy as np
+
+from streetkit.adapters.osm_xml_file import sanitize
+from streetkit.adapters.streetkit_tiles import StreetkitTiles
+from streetkit.build import build_all
+from streetkit.core import tropical, tropical_shore
+from streetkit.core.osm_model import Feature, OsmData
+from streetkit.core.tiles import build_overview, build_tiles, painted_areas, terrain_grids
+from test_tropical_unchanged import Coast, box, coast, coast_map
+
+
+def tile_colours(area, osm, dem, key=(0, 0)):
+    tiles, datum = build_tiles(area, osm, dem)
+    return terrain_grids(area, tiles[key], painted_areas(osm, "", area.style), dem, datum)[2].astype(int)
+
+
+def test_the_water_is_pale_by_the_shore_and_ends_in_the_open_sea_colour():
+    class Wide:
+        spacing = 10.0
+        def height(self, east, north):
+            return np.where(np.asarray(east, float) < 3500.0, 0.0, 2.0)
+    area = coast(style="tropical").__class__(**{**coast(style="tropical").__dict__, "tile_size": 4000.0, "cell": 20.0})
+    row = tile_colours(area, OsmData(), Wide())[100]
+    near, far = row[172], row[60]                                        # 60 m and 2300 m from the shore
+    assert near[1] > near[0] + 60 and near[1] >= near[2] - 30 and near.sum() > far.sum() + 120
+    assert tuple(far) == tropical_shore.SEA_FAR
+    assert tuple(row[178]) != tuple(row[172])
+
+
+def test_the_strip_beside_the_water_is_sand_and_wet_sand_is_darker():
+    osm = OsmData(areas=[Feature("w1", {"natural": "beach"}, rings=[box(150, 60, 60, 300)])])
+    colours = tile_colours(coast(style="tropical"), osm, Coast())
+    wet, dry = colours[50, 32], colours[50, 38]                          # 1 m and 4 m above the sea
+    assert dry[0] > dry[1] > dry[2] and dry.sum() > 500
+    assert wet.sum() < dry.sum() - 40
+
+
+def test_neighbouring_tiles_and_the_overview_agree():
+    area = coast(style="tropical")
+    area = area.__class__(**{**area.__dict__, "keys": ((0, 0), (1, 0), (0, 1), (1, 1))})
+    osm, dem = OsmData(areas=coast_map().areas[2:]), Coast()              # no roofs or roads, which tint the overview
+    tiles, datum = build_tiles(area, osm, dem)
+    painted = painted_areas(osm, "", "tropical")
+    grids = {k: terrain_grids(area, tiles[k], painted, dem, datum)[2] for k in tiles}
+    assert (grids[(0, 0)][:, -1] == grids[(1, 0)][:, 0]).all()
+    assert (grids[(0, 0)][0] == grids[(0, 1)][-1]).all()
+    over = build_overview(area, osm, painted, dem, datum).colours
+    assert (np.abs(over[50:, :51].astype(int) - grids[(0, 0)][::2, ::2]) <= 1).mean() > 0.9
+
+
+def test_a_steep_shore_is_dark_rock_and_the_water_beside_it_is_darker():
+    class Headland:
+        spacing = 5.0
+        def height(self, east, north):
+            east, north = np.asarray(east, float), np.asarray(north, float)
+            rise = np.where(north > 250.0, 0.9, 0.05)                    # a cliff in the north, a beach in the south
+            return np.clip((east - 250.0) * rise, 0.0, 30.0)
+    colours = tile_colours(coast(style="tropical"), OsmData(), Headland())
+    rock, beach = colours[20, 53], colours[80, 53]
+    assert rock.sum() < 260 < beach.sum()
+    assert colours[10:40, 44:49].sum() < colours[60:90, 44:49].sum()
+
+
+def test_the_map_paints_golf_coffee_and_lawns():
+    osm = OsmData(areas=[Feature("w1", {"golf": "bunker", "natural": "sand"}, rings=[box(400, 200, 30, 30)]),
+                         Feature("w2", {"landuse": "orchard"}, rings=[box(300, 60, 100, 60)]),
+                         Feature("w3", {"leisure": "golf_course"}, rings=[box(380, 180, 100, 100)])])
+    colours = tile_colours(coast(style="tropical"), osm, Coast())
+    assert tuple(colours[100 - 43, 83]) == tropical.BUNKER
+    lawn = colours[100 - 50, 90]
+    assert lawn[1] > lawn[0] and lawn[1] > lawn[2] + 40
+    rows = colours[100 - 18, 62:78]                                       # across the plot: shrubs and red-brown soil
+    assert len(np.unique(rows, axis=0)) > 2
+    dry = colours[10, 60]
+    assert dry[0] > dry[1] > dry[2]
+
+
+def test_a_pool_is_a_bright_sheet_in_a_pale_deck_and_a_track_is_earth():
+    tiles, _ = build_tiles(coast(style="tropical"), coast_map(), Coast())
+    seen = {tuple(c) for c in tiles[(0, 0)].meshes["paths"].colors}
+    assert {tropical.POOL, tropical.POOL_DECK, tropical.WALK, tropical.EARTH} <= seen
+
+
+def test_an_inland_area_has_no_sea(tmp_path):
+    class Inland:
+        spacing = 10.0
+        def height(self, east, north):
+            return np.full(np.shape(east), 300.0)
+    assert build_all(coast(style="tropical"), coast_map(), Inland(), StreetkitTiles(tmp_path))["written"] == 1
+
+
+def test_sanitize_keeps_golf_and_what_is_planted(tmp_path):
+    raw = tmp_path / "osm.osm"
+    raw.write_text('<osm><node id="1" lat="20.9" lon="-156.7"><tag k="natural" v="tree"/><tag k="genus" v="Cocos"/>'
+                   '<tag k="name" v="Somewhere"/></node><node id="2" lat="20.9" lon="-156.6"/>'
+                   '<way id="3"><nd ref="1"/><nd ref="2"/><tag k="golf" v="fairway"/><tag k="operator" v="x"/></way></osm>')
+    plain, kept = tmp_path / "a.osm", tmp_path / "b.osm"
+    sanitize([raw], plain)
+    sanitize([raw], kept, tropical.keep_node, tropical.keep_way)
+    assert "Cocos" not in plain.read_text() and "golf" not in plain.read_text()
+    assert "Cocos" in kept.read_text() and "fairway" in kept.read_text()
+    assert "Somewhere" not in kept.read_text() and "operator" not in kept.read_text()

@@ -24,7 +24,7 @@ def utm_epsg(lon: float, lat: float) -> int:
 
 
 ROOF_SOURCES = ("grid", "planes")
-STYLES = ("", "cyclades")
+STYLES = ("", "cyclades", "tropical")
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,7 @@ class Area:
     terrain: str = ""                     # "mountain" turns steep ground and mapped rock to stone (core/terrain.py)
     eras: tuple[Era, ...] = ()            # the same place by several lidar surveys, one tile set each (docs/ERAS.md)
     ground: str = ""                      # "dry" grows tan foothills grass instead of lawn green (core/terrain.py)
-    style: str = ""                       # "cyclades" draws a whitewashed island village and its sea (core/cyclades.py)
+    style: str = ""                       # "cyclades": a whitewashed island village and its sea (core/cyclades.py); "tropical": a resort coast (core/tropical.py)
     rock_surface: str = ""                # "lidar" puts mapped rock back at the lidar's height (core/rocks.py, docs/MOUNTAINS.md)
     projection: Projection | None = field(default=None, compare=False, repr=False)   # set by the composition root
 

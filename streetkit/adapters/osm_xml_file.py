@@ -24,9 +24,10 @@ ROOT_ATTRIBUTES = {"version": "0.6", "generator": "streetkit sanitize", "copyrig
                    "license": "https://opendatacommons.org/licenses/odbl/1-0/"}
 
 
-def _tags(el, keep_way=None) -> dict:
+def _tags(el, keep_node=None, keep_way=None) -> dict:
     tags = {t.get("k"): t.get("v") for t in el.findall("tag")}
-    extra = keep_way(tags) if keep_way and el.tag == "way" else {}
+    keep = {"node": keep_node, "way": keep_way}.get(el.tag)
+    extra = keep(tags) if keep else {}
     return {**{k: v for k, v in tags.items() if k in KEEP_TAGS}, **extra}
 
 
@@ -37,7 +38,7 @@ def sanitize(paths: list[Path], out: Path, keep_node=None, keep_way=None) -> dic
     nodes, ways, relations = {}, {}, {}
     for path in paths:
         for el in ET.parse(path).getroot():
-            tags = _tags(el, keep_way)
+            tags = _tags(el, keep_node, keep_way)
             if el.tag == "node":
                 nodes[el.get("id")] = (el.get("lat"), el.get("lon"), tags)
             elif el.tag == "way":

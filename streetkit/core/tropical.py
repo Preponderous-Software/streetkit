@@ -1,0 +1,205 @@
+"""The tropical resort coast ("style": "tropical" in area.json): its ground, and what else of it the map names. Turquoise
+water over a sandy shore (tropical_shore.py), watered lawns and golf courses among the buildings, dry golden grass on the
+slopes behind, coffee in rows, red-brown earth tracks and swimming pools. Without the style nothing here runs. Everything
+is a function of the position and of the map, so a rebuild changes nothing and two tiles agree along their shared edge."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from .buildings import Builder, inset_ring
+from .mesh import clean_ring, points_in_ring, signed_area
+from .terrain import value_noise
+from .tropical_shore import SAND, Field, Grid, Shore, distance_to, mean_near, mix, mottle, paint_shore, shore_of, step
+
+DRY_GRASS, DRY_PALE = (186, 160, 98), (206, 184, 126)      # the slopes in the dry season
+DRY_SCRUB = (128, 122, 72)
+GULCH = (104, 118, 62)        # what grows where water runs
+EARTH = (150, 92, 62)         # red-brown soil: tracks, and between rows of coffee
+LAWN, LAWN_PALE = (92, 142, 60), (116, 160, 74)
+FAIRWAY, FAIRWAY_STRIPE = (100, 160, 66), (114, 174, 76)
+GREEN = (128, 188, 90)
+BUNKER = (240, 226, 190)
+POND = (62, 112, 108)
+WOOD = (74, 106, 52)
+FIELD = (152, 136, 80)
+COFFEE = (52, 88, 44)
+PAVED = (150, 146, 138)
+BEACH = (228, 204, 154)       # marks the map's sand; the shore paints it (tropical_shore.sand_colour)
+POOL = (64, 186, 220)
+POOL_DECK = (222, 212, 192)
+POOL_DECK_M = 2.6             # metres of deck round a pool
+POOL_LIFT = 0.14
+ROAD = (112, 108, 104)
+WALK = (206, 194, 174)        # paths of pale concrete
+ROOF_FROM_AFAR = (176, 162, 142)
+
+ROW_M = 6.0                   # metres between rows of coffee: a real row is narrower than two terrain samples can show
+STRIPE_M = 14.0               # and between a fairway's mown stripes
+WATERED_M = 34.0              # lawns reach this far from a building, give or take the ragged edge
+WATERED_TOP_M = 90.0          # metres above the sea over which nobody waters
+GULCH_REACH_M = 40.0          # a gulch lies this far below the mean of what is around it ...
+GULCH_FROM, GULCH_FULL = 1.2, 5.0                         # ... by this many metres
+EARTH_SURFACES = {"unpaved", "ground", "dirt", "earth", "clay", "gravel", "compacted", "fine_gravel"}
+
+# What a mapped area is painted, first match first.
+AREAS = [
+    (lambda t: t.get("golf") in ("water_hazard", "lateral_water_hazard") or t.get("natural") == "water"
+        or t.get("landuse") in ("reservoir", "basin"), POND),
+    (lambda t: t.get("golf") == "bunker", BUNKER),
+    (lambda t: t.get("golf") in ("green", "tee"), GREEN),
+    (lambda t: t.get("golf") == "fairway", FAIRWAY),
+    (lambda t: t.get("natural") in ("beach", "sand"), BEACH),
+    (lambda t: t.get("landuse") == "orchard", COFFEE),
+    (lambda t: t.get("natural") in ("wood", "scrub") or t.get("landuse") == "forest", WOOD),
+    (lambda t: t.get("amenity") == "parking" or t.get("landuse") in ("industrial", "railway", "construction")
+        or t.get("place") == "square", PAVED),
+    (lambda t: t.get("landuse") in ("farmland", "farmyard"), FIELD),
+    (lambda t: t.get("leisure") in ("golf_course", "park", "garden", "pitch", "recreation_ground")
+        or t.get("landuse") in ("grass", "recreation_ground", "cemetery", "village_green"), LAWN),
+]
+KEEP_WAY = ("golf", "genus", "species", "taxon", "trees")
+KEEP_TREE = ("genus", "species", "taxon")
+
+
+def keep_way(tags: dict) -> dict:
+    """The tags a sanitized sample keeps of a way, for this style, besides the usual ones: golf, and what is planted."""
+    return {k: tags[k] for k in KEEP_WAY if k in tags}
+
+
+def keep_node(tags: dict) -> dict:
+    """And of a node: what kind of tree it is."""
+    return {k: tags[k] for k in KEEP_TREE if k in tags} if tags.get("natural") == "tree" else {}
+
+
+def painted_areas(osm) -> list:
+    """Every area the map paints, as core/tiles.py's `painted_areas` gives them: largest first, so smaller ones lie on top."""
+    out = []
+    for f in osm.areas:
+        if "building" in f.tags:
+            continue
+        rgb = next((c for test, c in AREAS if test(f.tags)), None)
+        if rgb is not None:
+            out += [(abs(signed_area(ring)), ring, rgb) for ring in f.rings]
+    out.sort(key=lambda t: -t[0])
+    return [((r[:, 0].min(), r[:, 1].min(), r[:, 0].max(), r[:, 1].max()), r, c) for _, r, c in out]
+
+
+@dataclass(frozen=True)
+class Ground:
+    """What the style knows of an area's ground: fields over the whole of it, shared by every tile and the overview."""
+    shore: Shore | None
+    watered: Field               # metres from what is watered
+    gulch: Field                 # 0..1: how much of a gulch the ground lies in
+
+
+def ground_of(area, osm, dem) -> Ground:
+    grid = Grid(area)
+    heights = grid.heights(dem)
+    built = [f.rings[0] for f in osm.areas if "building" in f.tags]
+    tended = [r for f in osm.areas if f.tags.get("leisure") in ("golf_course", "resort", "park", "garden")
+              or f.tags.get("landuse") in ("grass", "residential", "commercial", "retail") for r in f.rings]
+    wet = grid.inside(built + tended) & (heights < WATERED_TOP_M)
+    reach = 2 * WATERED_M
+    watered = distance_to(wet, grid.cell, reach) if wet.any() else np.full(wet.shape, reach)
+    around = mean_near(heights, max(1, int(round(GULCH_REACH_M / grid.cell))))
+    return Ground(shore_of(area, dem), grid.field(watered), grid.field(step(around - heights, GULCH_FROM, GULCH_FULL)))
+
+
+def base_colours(ground: Ground, east: np.ndarray, north: np.ndarray) -> np.ndarray:
+    """Dry grass on the open slopes, greener in the gulches, and lawn round what people water."""
+    tone = mottle(east, north, 30.0)
+    colour = mix(np.broadcast_to(np.array(DRY_GRASS, np.float32), east.shape + (3,)), DRY_PALE, tone)
+    scrub = step(mottle(east - 700.0, north + 300.0, 24.0), 0.55, 0.75) * 0.55
+    colour = mix(colour, DRY_SCRUB, scrub)
+    gulch = ground.gulch.at(east, north) * (0.55 + 0.45 * value_noise(east, north, 14.0))
+    colour = mix(colour, GULCH, gulch)
+    ragged = WATERED_M * (0.55 + 0.9 * mottle(east, north, 24.0))
+    lawn = 1.0 - step(ground.watered.at(east, north), 0.7 * ragged, 1.15 * ragged)
+    return mix(colour, lawn_colour(east, north), lawn)
+
+
+def lawn_colour(east: np.ndarray, north: np.ndarray) -> np.ndarray:
+    return mix(np.broadcast_to(np.array(LAWN, np.float32), east.shape + (3,)), LAWN_PALE,
+                mottle(east, north, 14.0))
+
+
+def long_side(ring: np.ndarray) -> np.ndarray:
+    """The unit direction of a ring's longest side: the way its rows run."""
+    sides = np.roll(ring, -1, axis=0) - ring
+    side = sides[int(np.argmax(np.hypot(sides[:, 0], sides[:, 1])))]
+    return side / max(float(np.hypot(*side)), 1e-9)
+
+
+def area_colours(rgb: tuple, ring: np.ndarray, east: np.ndarray, north: np.ndarray):
+    """What a mapped area paints at the points inside it."""
+    if rgb == COFFEE or rgb == FAIRWAY:
+        along = long_side(ring)
+        across = (east - ring[0, 0]) * -along[1] + (north - ring[0, 1]) * along[0]
+        if rgb == FAIRWAY:
+            band = step(np.abs(((across / STRIPE_M) % 2.0) - 1.0), 0.35, 0.65)
+            return mix(np.broadcast_to(np.array(FAIRWAY, np.float32), east.shape + (3,)), FAIRWAY_STRIPE, band)
+        row = step(np.abs(((across / ROW_M) % 1.0) - 0.5), 0.12, 0.3)           # 1 between two rows
+        shrubs = mix(np.broadcast_to(np.array(COFFEE, np.float32), east.shape + (3,)), GULCH, 0.5 * value_noise(east, north, 7.0))
+        return mix(shrubs, EARTH, row * 0.75)
+    if rgb == LAWN:
+        return lawn_colour(east, north)
+    if rgb == FIELD:           # let go to tall grass, a little greener than the open slope
+        return mix(np.broadcast_to(np.array(FIELD, np.float32), east.shape + (3,)), DRY_PALE, 0.75 * mottle(east, north, 34.0))
+    if rgb == WOOD:
+        return np.array(WOOD, np.float32) * (0.8 + 0.4 * mottle(east, north, 11.0))[..., None].astype(np.float32)
+    return np.broadcast_to(np.array(rgb, np.float32), east.shape + (3,))
+
+
+def paint(ground: Ground, painted: list, above_sea: np.ndarray, east: np.ndarray, north: np.ndarray) -> np.ndarray:
+    """The sRGB bytes of every point of a grid: the tiles' and the overview's alike. `east` grows along the columns and
+    `north` falls along the rows."""
+    colours = base_colours(ground, east, north)
+    beach = np.zeros(east.shape, np.float32)
+    lo, hi = (east.min(), north.min()), (east.max(), north.max())
+    for box, ring, rgb in painted:
+        if box[2] < lo[0] or box[0] > hi[0] or box[3] < lo[1] or box[1] > hi[1]:
+            continue
+        cols = np.nonzero((east[0] >= box[0]) & (east[0] <= box[2]))[0]
+        rows = np.nonzero((north[:, 0] >= box[1]) & (north[:, 0] <= box[3]))[0]
+        if not len(cols) or not len(rows):
+            continue
+        window = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+        e, n = east[window], north[window]
+        inside = points_in_ring(e, n, ring)
+        if rgb == BEACH:
+            beach[window][inside] = 1.0
+        colours[window][inside] = area_colours(rgb, ring, e[inside], n[inside])
+    out = np.clip(np.rint(colours), 0, 255).astype(np.uint8)
+    paint_shore(out, ground.shore, above_sea, east, north, beach)
+    return out
+
+
+def way_colour(tags: dict, is_path: bool) -> tuple:
+    """A road or a path: red-brown earth where it is not paved."""
+    surface = tags.get("surface")
+    if surface in EARTH_SURFACES or (tags.get("highway") == "track" and surface is None):
+        return EARTH
+    return SAND if surface == "sand" else WALK if is_path else ROAD
+
+
+def pool_rings(osm) -> list:
+    return [clean_ring(ring) for f in osm.areas if f.tags.get("leisure") == "swimming_pool" for ring in f.rings]
+
+
+def draw_pool(mesh, ring_utm: np.ndarray, origin: np.ndarray, ground) -> None:
+    """A swimming pool: a level sheet of bright water in a pale deck, standing just clear of the ground under it."""
+    ring = ring_utm - origin
+    if len(ring) < 3:
+        return
+    decks = (inset_ring(ring, -share * POOL_DECK_M) for share in (1.0, 0.6, 0.3))    # a winding pool takes only a narrow one
+    deck = next((d for d in decks if d is not None), ring)
+    under = ground(deck + origin)
+    top = float(under.max()) + POOL_LIFT
+    b = Builder(mesh)
+    b.walls(deck, float(under.min()) - 0.3, top, POOL_DECK)
+    b.flat(deck, top, POOL_DECK)
+    b.flat(ring, top + 0.04, POOL)
