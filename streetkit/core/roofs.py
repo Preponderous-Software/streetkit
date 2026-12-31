@@ -36,6 +36,7 @@ def sample(image: np.ndarray, bounds, ring: np.ndarray, lidar=None) -> tuple | N
     if lidar is not None and inside.any():
         inside &= lidar.sample(ge, gn)[1] < 0.35
     rgb = image[rows.ravel(), cols.ravel()][inside].astype(np.float64)
+    rgb = rgb[rgb.any(axis=1)]   # pure black is where the service has no photograph (Hawaii), not a roof
     if len(rgb) < 6:
         return None
     light = rgb.mean(axis=1)
