@@ -522,9 +522,11 @@ def stepped(reading: Reading, ring: np.ndarray, angle: float, level: float, orig
 
 # ------------------------------------------------------------------------------------------------ drawing
 
-def draw(mesh: Mesh, plan: Plan, look: Look, party, street_side) -> int:
+def draw(mesh: Mesh, plan: Plan, look: Look, party, street_side, facade=None) -> int:
     """Adds the building to the mesh. `party(a, b)` says a wall is shared with a neighbour (no windows);
-    `street_side(a, b)` says it faces a street (a shop window if the building has one). Returns triangles added."""
+    `street_side(a, b)` says it faces a street (a shop window if the building has one). `facade` puts something else than `windows` on
+    the walls, and is called like it. Returns triangles added."""
+    facade = facade or windows
     before = len(mesh.indices)
     b = Builder(mesh)
     g = plan.ground
@@ -532,7 +534,7 @@ def draw(mesh: Mesh, plan: Plan, look: Look, party, street_side) -> int:
     if plan.roof is not None:
         plane_walls(b, plan, look.wall)
         plan.roof.add_to(mesh, g, look.roof, look.wall)
-        windows(b, plan.ring, g, eave_y, look, party, street_side)
+        facade(b, plan.ring, g, eave_y, look, party, street_side)
         return (len(mesh.indices) - before) // 3
     b.walls(plan.ring, plan.base, eave_y, look.wall)
     for hole in plan.holes:
@@ -551,10 +553,10 @@ def draw(mesh: Mesh, plan: Plan, look: Look, party, street_side) -> int:
         ring = clean_ring(corners)
         b.walls(ring, eave_y - 0.1, g + h, look.wall)
         b.flat(ring, g + h, look.roof)
-        windows(b, ring, eave_y, g + h, look, party=lambda a, c: False, street_side=lambda a, c: False, start_floor=1)
+        facade(b, ring, eave_y, g + h, look, party=lambda a, c: False, street_side=lambda a, c: False, start_floor=1)
     for x, y, half, body, spire in plan.towers:
         tower(b, x, y, half, eave_y, g + body, g + spire, look)
-    windows(b, plan.ring, g, eave_y, look, party, street_side)
+    facade(b, plan.ring, g, eave_y, look, party, street_side)
     return (len(mesh.indices) - before) // 3
 
 
