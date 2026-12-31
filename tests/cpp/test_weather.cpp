@@ -41,7 +41,8 @@ static void testFoliage() {
     int bare = 0, leafy = 0;
     for (uint32_t t = 0; t < 1000; ++t) (foliageOn(307, t).leaf < kBareBelow ? bare : leafy)++;
     CHECK(bare > 100 && leafy > 100);
-    CHECK(seasonalDay(20, 40) == 20 && seasonalDay(20, -35) == 202);   // the south is half a year out
+    CHECK(seasonalDay(20, 40) == 20 && seasonalDay(20, -35) == 202);
+    CHECK(foliageOn(seasonalDay(15, 20.9), 7).leaf == 1 && foliageOn(seasonalDay(15, -10), 7).turned == 0 && grassDryness(seasonalDay(355, 20.9)) == 0);   // the south is half a year out
     CHECK(grassDryness(196) == 0 && grassDryness(20) == 1 && grassDryness(110) > 0 && grassDryness(110) < 1 && grassDryness(300) > 0.5f);
 }
 
