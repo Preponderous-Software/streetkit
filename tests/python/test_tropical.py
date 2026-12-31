@@ -60,9 +60,11 @@ def test_a_steep_shore_is_dark_rock_and_the_water_beside_it_is_darker():
         spacing = 5.0
         def height(self, east, north):
             east, north = np.asarray(east, float), np.asarray(north, float)
-            rise = np.where(north > 250.0, 0.9, 0.05)                    # a cliff in the north, a beach in the south
-            return np.clip((east - 250.0) * rise, 0.0, 30.0)
-    colours = tile_colours(coast(style="tropical"), OsmData(), Headland())
+            rise = np.where(north > 750.0, 0.9, 0.05)                    # a cliff in the north, a beach in the south
+            return np.clip((east - 750.0) * rise, 0.0, 30.0)
+    area = coast(style="tropical")
+    area = area.__class__(**{**area.__dict__, "keys": tuple((i, j) for i in range(3) for j in range(3))})     # its middle, clear of the edge
+    colours = tile_colours(area, OsmData(), Headland(), (1, 1))
     rock, beach = colours[20, 53], colours[80, 53]
     assert rock.sum() < 260 < beach.sum()
     assert colours[10:40, 44:49].sum() < colours[60:90, 44:49].sum()

@@ -20,7 +20,7 @@ SEA_FAR = (18, 86, 138)       # the open sea, which an app continues to the hori
 DEPTHS = [(0.0, (190, 226, 206)), (12.0, (142, 218, 206)), (45.0, (82, 200, 200)), (120.0, (44, 170, 192)),
           (260.0, (28, 134, 176)), (520.0, (20, 104, 156)), (900.0, SEA_FAR)]
 SEA_REACH = DEPTHS[-1][0]
-REEF = (28, 88, 98)
+REEF = (22, 84, 104)
 REEF_FROM, REEF_FULL, REEF_TO, REEF_END = 50.0, 130.0, 330.0, 560.0   # metres from the shore where patches of reef begin, peak and end
 ROCK_REEF_M = 110.0           # round a rocky shore the water is dark with rock out to here
 EDGE_FADE_M = 350.0           # the shallows narrow to nothing over this much of the area's edge, to meet the open sea
@@ -30,9 +30,10 @@ FOAM = (236, 244, 238)
 SHORE_SAND_M = 14.0           # an unmapped shore is sand this far from the water, give or take
 SAND_TOP = 3.4                # and no higher than this many metres above the sea
 WET_TOP = 0.9                 # metres above SEA_LEVEL that the waves keep wet
+WASH_M = 0.2                  # the water thins out over this height each side of SEA_LEVEL
 LAVA, LAVA_WARM = (52, 46, 44), (88, 70, 60)
 LAVA_REACH_M = 60.0           # rock this near the sea is lava
-LAVA_SPILL_M = 64.0           # and the low shore this near a rocky one is broken rock too, where the map has no sand
+LAVA_SPILL_M = 95.0           # and the low shore this near a rocky one is broken rock too, where the map has no sand
 LAVA_FROM, LAVA_FULL = 24.0, 36.0   # degrees: where the slope of a shore starts to be rock, and is all rock
 FIELD_SIDE = 1250             # cells a side of the area's fields, at most
 
@@ -177,8 +178,9 @@ def water_colour(shore: Shore, east: np.ndarray, north: np.ndarray) -> np.ndarra
 
     patches = mottle(east - 300.0, north + 900.0, 74.0)
     belt = step(off, REEF_FROM, REEF_FULL) * (1.0 - step(off, REEF_TO, REEF_END))
-    reef = step(patches, 0.52, 0.68) * belt * 0.6
-    beside_rock = step(patches, 0.22, 0.50) * (1.0 - step(rock, 0.45 * ROCK_REEF_M, ROCK_REEF_M)) * 0.85
+    broken = 0.72 + 0.5 * (mottle(east, north, 13.0) - 0.3)                    # coral heads with sand between them
+    reef = step(patches, 0.50, 0.70) * belt * 0.5 * broken
+    beside_rock = step(patches, 0.22, 0.50) * (1.0 - step(rock, 0.45 * ROCK_REEF_M, ROCK_REEF_M)) * 0.75 * broken
     colour = mix(colour, REEF, np.maximum(reef, beside_rock) * (1.0 - edge))
     calm = step(depth, 0.5 * SEA_REACH, SEA_REACH)          # the open sea is one flat colour, the one an app carries on with
     swell = 1.0 + (0.07 * (mottle(east, north, 47.0) - 0.5) + 0.05 * (mottle(east, north, 9.0) - 0.5)) * (1.0 - calm)
@@ -215,11 +217,12 @@ def paint_shore(colours: np.ndarray, shore: Shore | None, above_sea: np.ndarray,
     rocky = np.maximum(shore.rocky.at(east, north) * (inland <= LAVA_REACH_M + 10.0), spill)
     ground = mix(ground, sand_colour(east, north, above_sea), np.maximum(strip, beach * (inland < 4 * LAVA_REACH_M - 1.0)))
     ground = mix(ground, lava_colour(east, north, above_sea), rocky)
-    water = above_sea < SEA_LEVEL
+    water = above_sea < SEA_LEVEL + WASH_M
     if water.any():
         e, n = east[water], north[water]
         off = shore.offshore.at(e, n)
         sea = water_colour(shore, e, n)
         foam = (1.0 - step(off, 1.0, 7.0 + 6.0 * value_noise(e, n, 18.0))) * 0.55      # the last of a wave on the sand
-        ground[water] = mix(sea, FOAM, foam)
+        thin = 1.0 - step(above_sea[water], SEA_LEVEL - WASH_M, SEA_LEVEL + WASH_M)     # the sand shows through the last of it
+        ground[water] = mix(ground[water], mix(sea, FOAM, foam), thin)
     colours[:] = np.clip(np.rint(ground), 0, 255).astype(np.uint8)
