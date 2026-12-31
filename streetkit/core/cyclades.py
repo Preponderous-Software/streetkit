@@ -16,8 +16,6 @@ from .cyclades_terraces import arched, floor_of, ledge
 from .mesh import points_in_ring, signed_area
 from .terrain import BARE_ROCK, SCREE, slope_degrees, value_noise
 
-STYLES = ("", "cyclades")
-
 WHITE = [(244, 242, 236), (240, 237, 229), (247, 245, 241), (236, 234, 228)]
 ACCENT = [(234, 194, 134), (216, 138, 108), (236, 214, 184), (206, 148, 132),   # ochre, terracotta, cream, rose
           (240, 206, 194), (242, 220, 160), (190, 210, 228)]                       # blush, butter, pale blue

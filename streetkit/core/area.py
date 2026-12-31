@@ -11,7 +11,6 @@ from typing import Callable
 import numpy as np
 
 from ..ports.projection import Projection
-from .cyclades import STYLES
 from .rocks import SURFACES
 from .eras import Era, parse_eras
 from .terrain import GROUNDS, TERRAINS
@@ -25,6 +24,7 @@ def utm_epsg(lon: float, lat: float) -> int:
 
 
 ROOF_SOURCES = ("grid", "planes")
+STYLES = ("", "cyclades")
 
 
 @dataclass(frozen=True)
