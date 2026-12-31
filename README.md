@@ -89,7 +89,7 @@ A game keeps its area and data and calls streetkit for the rest.
 my-game/
   area.json        # {"name", "centre_lat", "centre_lon", "tile_size_m", "tiles_across", "cell_m"}, and optionally
                    # "overview_cell_m", "lidar_survey", "roofs" ("grid", the default, or "planes"), "roads",
-                   # "marking_style", "terrain", "ground", "style", or for a city "boundary_relation", "margin_m", "osm_extract"
+                   # "marking_style", "terrain", "ground", "style", "names", or for a city "boundary_relation", "margin_m", "osm_extract"
   data/raw/        # what `streetkit fetch | sanitize | lidar | roofs` write, committed with SOURCES.json
   data/landmarks.csv, data/building-overrides.csv   # optional
 ```
