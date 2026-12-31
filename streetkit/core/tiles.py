@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import cyclades, tropical, tropical_trees
+from . import cyclades, tropical, tropical_buildings, tropical_trees
 from .cyclades_lanes import lane_faces
 from .cyclades_terraces import Terrace, carve, floor_of
 from .area import Area, tile_north_west, tile_of
@@ -169,8 +169,13 @@ def _buildings_of(key) -> tuple:
             continue
         if s["roof_points"] is not None:
             plan = with_plane_roof(plan, ring, s["origin"], s["roof_points"], s["lidar"])
-        look = colours(tags, f.osm_id, context.kind(f, tags, ring), context.roof(f), context.shopfront(f, tags, ring), plan)
-        draw(mesh, plan, look, context.party(f), context.street_side)
+        if s["style"] == "tropical":
+            tropical_buildings.settle(plan, tags)
+            look = tropical_buildings.look_of(plan, tags, f.osm_id, context.kind(f, tags, ring), context.roof(f), context.shopfront(f, tags, ring))
+            tropical_buildings.draw(mesh, plan, look, context.party(f), context.street_side)
+        else:
+            look = colours(tags, f.osm_id, context.kind(f, tags, ring), context.roof(f), context.shopfront(f, tags, ring), plan)
+            draw(mesh, plan, look, context.party(f), context.street_side)
         counts[f"height from {plan.source}"] += 1
         counts[f"roof {plan.style}" if plan.roof is None else "roof planes"] += 1
         counts["towers"] += len(plan.towers)

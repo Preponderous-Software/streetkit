@@ -4,7 +4,8 @@ from streetkit.adapters.osm_xml_file import sanitize
 from streetkit.adapters.streetkit_tiles import StreetkitTiles
 from streetkit.adapters.streetkit_tiles_v2 import HEADER as V2_HEADER, encode_tile, read_v1_tile
 from streetkit.build import build_all
-from streetkit.core import lod, tropical, tropical_shore
+from streetkit.core import lod, tropical, tropical_buildings, tropical_shore
+from streetkit.core.lidar import Chunk, Lidar
 from streetkit.core.osm_model import Feature, OsmData
 from streetkit.core.tiles import build_overview, build_tiles, painted_areas, terrain_grids
 from streetkit.core.trees import CONIFER, EVERGREEN, PALM
@@ -143,3 +144,35 @@ def test_a_far_cluster_is_a_palm_when_most_of_its_trees_are():
     row = lambda x, shape: [x, 0.0, 1.0, 12.0, 2.5, 0.3, 0.4, 0.2, shape]
     trees = np.array([row(1, 1), row(2, 1), row(3, 0), row(40, 2)], np.float32)
     assert lod.thin_trees(trees, 2)[:, 8].tolist() == [1, 2] and lod.thin_trees(trees[:, :8], 2).shape == (2, 8)
+
+
+def test_a_tower_has_a_balcony_a_storey_and_keeps_its_height():
+    def faces(levels):
+        osm = OsmData(areas=[Feature("w1", {"building": "hotel", "building:levels": levels}, rings=[box(300, 100, 50, 18)])])
+        return build_tiles(coast(style="tropical"), osm, Coast())[0][(0, 0)].meshes["buildings"]
+    six, nine = faces("6"), faces("9")
+    recess = lambda mesh: {round(p[1], 1) for p, c in zip(mesh.positions, mesh.colors) if tuple(c) == tropical_buildings.RECESS}
+    assert len(recess(nine)) >= len(recess(six)) + 6                                # a band's foot and its top, three storeys more
+    top = lambda mesh: max(p[1] for p in mesh.positions)
+    assert abs(top(nine) - top(six) - 3 * 3.2) < 0.01
+    x = [p[0] for p in six.positions]
+    assert max(x) - min(x) < 50 + 2 * tropical_buildings.LANAI_M + 0.1
+
+
+def test_a_low_building_gets_a_hipped_roof_unless_the_map_says_otherwise():
+    def roof(**tags):
+        stats = {}
+        build_tiles(coast(style="tropical"), OsmData(areas=[Feature("w1", {"building": "yes", **tags}, rings=[box(300, 100, 30, 18)])]), Coast(), stats=stats)
+        return {k for k in stats if k.startswith("roof") and stats[k]}
+    assert roof() == {"roof hip"} and roof(**{"roof:shape": "flat"}) == {"roof flat"} and roof(**{"building:levels": "9"}) == {"roof flat"}
+
+
+def test_walls_follow_the_lidar():
+    height = np.zeros((500, 500), np.float32)
+    height[382:400, 300:350] = 31.0                                                  # 31 m over a footprint the map calls one storey
+    lidar = Lidar(Chunk(height, np.zeros_like(height), 1.0, 0.0, 500.0))
+    osm = OsmData(areas=[Feature("w1", {"building": "hotel", "building:levels": "1"}, rings=[box(300, 100, 50, 18)])])
+    stats = {}
+    mesh = build_tiles(coast(style="tropical"), osm, Coast(), lidar, stats=stats)[0][(0, 0)].meshes["buildings"]
+    ys = [p[1] for p in mesh.positions]
+    assert stats["height from lidar"] == 1 and 31.0 <= max(ys) - min(ys) < 45.0
