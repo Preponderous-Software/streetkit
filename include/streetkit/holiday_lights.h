@@ -16,6 +16,7 @@
 
 #include "bare_tree.h"
 #include "night.h"
+#include "palms.h"
 #include "tile.h"
 #include "tree_items.h"
 #include "weather.h"
@@ -210,13 +211,28 @@ constexpr float kWrapTurn = 0.34f;      // metres a turn of the wrap climbs
 constexpr float kWrapSpacing = 0.22f;   // metres between bulbs on a trunk
 constexpr float kLimbSpacing = 0.34f;   // and along a limb
 constexpr float kWrapBulb = 0.22f;
+constexpr float kPalmWrapTop = 6.0f;    // metres
+
+// A string spiralling up a palm: round its trunk alone, following the curve of it, and no further up than a ladder reaches.
+inline void palmLights(const Tree& t, float x, float z, uint32_t tree, HolidayMesh& out) {
+    const Palm palm = palmOf(t, x - t.x, z - t.z);
+    const float top = std::min(palm.trunkHeight() * 0.8f, kPalmWrapTop), r = 0.014f * t.height + 0.07f;
+    const float perTurn = std::hypot(6.2831853f * r, kWrapTurn);
+    const int count = static_cast<int>(top / kWrapTurn * perTurn / kWrapSpacing);
+    for (int i = 0; i < count; ++i) {
+        const float up = (static_cast<float>(i) + 0.5f) / static_cast<float>(count) * top, angle = 6.2831853f * up / kWrapTurn;
+        const std::array<float, 3> middle = palm.trunkAt(up / palm.trunkHeight());
+        if (!addBulb(out, x + middle[0] + std::cos(angle) * r, t.y + 0.15f + up, z + middle[2] + std::sin(angle) * r, kWrapBulb, kWarmWhite, mixHash(tree, static_cast<uint32_t>(i)))) return;
+    }
+}
 
 // A string spiralling up a street tree's trunk and out along the limbs it shows when bare (bare_tree.h). `x`, `z` are the
 // tree's place in the world, `trunkRadius` the trunk as drawn.
 inline void treeLights(const Tree& t, float x, float z, float trunkRadius, HolidayMesh& out) {
     if (t.conifer() && t.height < kJuniperHeight) return;   // a juniper is a bush to the ground: no trunk to wrap
-    const float trunk = t.height * 0.45f, crown = t.height * 0.7f, r = trunkRadius + 0.07f;
     const uint32_t tree = treeNumber(x, z);
+    if (t.palm()) return palmLights(t, x, z, tree, out);
+    const float trunk = t.height * 0.45f, crown = t.height * 0.7f, r = trunkRadius + 0.07f;
     const float perTurn = std::hypot(6.2831853f * r, kWrapTurn);
     const int count = static_cast<int>(trunk / kWrapTurn * perTurn / kWrapSpacing);
     for (int i = 0; i < count; ++i) {
@@ -224,7 +240,7 @@ inline void treeLights(const Tree& t, float x, float z, float trunkRadius, Holid
         const float angle = 6.2831853f * up / kWrapTurn;
         if (!addBulb(out, x + std::cos(angle) * r, t.y + 0.15f + up, z + std::sin(angle) * r, kWrapBulb, kWarmWhite, mixHash(tree, static_cast<uint32_t>(i)))) return;
     }
-    if (t.conifer()) return;   // it keeps its needles, so no limbs show
+    if (t.conifer() || t.shape == TreeShape::Evergreen) return;   // it keeps its needles, so no limbs show
     const float centre[3] = {x, t.y + t.height - crown * 0.5f, z}, wood[3] = {0, 0, 0};
     std::vector<StrataWideLineVertex> limbs;
     bareTreeLines(centre, t.crown, crown, tree, false, wood, limbs);

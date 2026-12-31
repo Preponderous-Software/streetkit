@@ -28,6 +28,7 @@
 #include "mesh_budget.h"
 #include "night.h"
 #include "night_textures.h"
+#include "palms.h"
 #include "strata/strata.h"
 #include "tile.h"
 #include "tile_source.h"
@@ -65,6 +66,7 @@ public:
     // The tiles that may be in flight beyond the drawn ones: when a tile is replaced by its four children, both are in
     // Strata at once. Room for this many tiles is kept out of what the plan may draw.
     static constexpr int kTransitionTiles = 8;
+    static constexpr float kPalmReachV2 = 900;   // metres: the coarse tiles beyond draw their palms as clusters, and further out none
 
     StreamV2(StrataEngine* engine, const v2::RootManifest& root, TileKey origin, LodStreamConfig config, v2::TileSource& source)
         : engine_(engine), root_(&root), tree_(root), origin_(origin), config_(config), source_(source) {
@@ -128,6 +130,7 @@ public:
         requestTiles(plan);
         const int finished = uploadTiles(plan, begun, budgetMs);
         if (finished > 0) apply(v2::planLod(tree_, view_, readySet()));   // the new tiles may complete a cut at once
+        showPalms(x, z);
         return !failed_;
     }
 
@@ -144,6 +147,7 @@ public:
         failedSubtrees_.clear();
         drawn_.clear();
         trees_.clear();
+        palms_.invalidate();
         waiting_ = 0;
         root_ = &root;
         tree_ = v2::TileTree(root);
@@ -156,6 +160,7 @@ public:
         pending_.reset();
         solids_ = Solids{};
         trees_.clear();
+        palms_.forget();
         drawn_.clear();
         arrived_.clear();
         requested_.clear();
@@ -227,6 +232,7 @@ private:
         std::vector<uint32_t> ids, night;   // every mesh, and those that are only for the dark
         std::vector<Lamp> lamps;            // the lamps whose pools are in `night`
         std::vector<StrataRenderItem> trees;
+        std::vector<Palm> palms;
         bool visible = true;
     };
 
@@ -243,7 +249,7 @@ private:
         v.maxTiles = config_.maxTiles;
         v.budget.meshLimit = STRATA_MAX_MESHES;
         v.budget.terrainBands = config_.terrainBands;
-        v.budget.reserved = config_.reservedMeshes + kTransitionTiles * (config_.terrainBands + kBudgetOtherMeshes + kBudgetSkirtMeshes);
+        v.budget.reserved = config_.reservedMeshes + palms_.meshes() + kTransitionTiles * (config_.terrainBands + kBudgetOtherMeshes + kBudgetSkirtMeshes);
         return v;
     }
 
@@ -290,7 +296,7 @@ private:
         for (auto it = resident_.begin(); it != resident_.end();) {
             Resident& r = it->second;
             if (!keep.count(r.id)) {
-                treesChanged |= !r.trees.empty() && r.visible;
+                treesChanged |= (!r.trees.empty() || !r.palms.empty()) && r.visible;
                 release(r);
                 it = resident_.erase(it);
                 continue;
@@ -298,7 +304,7 @@ private:
             const bool shown = draw.count(r.id) != 0;
             if (shown != r.visible) {
                 setVisible(r, shown);
-                treesChanged |= !r.trees.empty();
+                treesChanged |= !r.trees.empty() || !r.palms.empty();
             }
             ++it;
         }
@@ -613,14 +619,29 @@ private:
     void addTreeItems(Resident& r) const {
         const float ox = offsetX(r.id), oz = offsetZ(r.id);
         for (const Tree& t : r.tile.trees) {
-            appendTreeItems(t, ox, oz, r.trees);
+            if (t.palm() && palmMeshes_) r.palms.push_back(palmOf(t, ox, oz));
+            else appendTreeItems(t, ox, oz, r.trees);
         }
     }
 
     void gatherTrees() {
+        palms_.invalidate();
         trees_.clear();
         for (const auto& entry : resident_)
             if (entry.second.visible) trees_.insert(trees_.end(), entry.second.trees.begin(), entry.second.trees.end());
+    }
+
+    // Places the palms of the drawn tiles around the viewer (palms.h).
+    void showPalms(float x, float z) {
+        if (!palmMeshes_ || !palms_.due(x, z, kPalmReachV2)) return;
+        const int before = palms_.meshes();
+        palms_.show(engine_, x, z, kPalmReachV2, [&](const auto& visit) {
+            for (const auto& entry : resident_)
+                if (entry.second.visible)
+                    for (const Palm& p : entry.second.palms) visit(p);
+        });
+        meshCount_ += palms_.meshes() - before;
+        peakMeshes_ = std::max(peakMeshes_, meshCount_);
     }
 
     static bool check(StrataStatus s, const char* what) {
@@ -655,6 +676,8 @@ private:
     std::vector<v2::TileId> drawn_;
     Solids solids_;
     std::vector<StrataRenderItem> trees_;
+    PalmField palms_;
+    const bool palmMeshes_ = PalmField::supported();
     bool blocked_ = false, failed_ = false;
     int waiting_ = 0, meshCount_ = 0, peakMeshes_ = 0, subtreesLoaded_ = 0, tilesFetched_ = 0;
     size_t bytesFetched_ = 0;

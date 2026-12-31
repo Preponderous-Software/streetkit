@@ -76,6 +76,21 @@ void testTree() {
     }
 }
 
+// A palm's string follows the curve of its trunk and stops well under the fronds.
+void testPalm() {
+    Tree t{0, 2, 0, 14, 2.6f, 0.1f, 0.4f, 0.1f};
+    t.shape = TreeShape::Palm;
+    HolidayMesh m;
+    treeLights(t, 50, 60, 0.2f, m);
+    CHECK(m.bulbs > 60 && m.bulbs < 500);
+    const Palm palm = palmOf(t, 50, 60);
+    for (size_t i = 0; i < m.glow.vertices(); ++i) {
+        const float y = m.glow.positions[i * 3 + 1] - 2;
+        const std::array<float, 3> middle = palm.trunkAt(y / palm.trunkHeight());
+        CHECK(y < kPalmWrapTop + 0.5f && std::hypot(m.glow.positions[i * 3] - 50 - middle[0], m.glow.positions[i * 3 + 2] - 60 - middle[2]) < 0.6f);
+    }
+}
+
 void testBigTree() {
     const SolidMesh fir = bigTreeSolid(0, 0, 0, 14);
     CHECK(!fir.indices.empty() && fir.positions.size() == fir.normals.size() && fir.positions.size() == fir.colors.size());
@@ -114,6 +129,7 @@ int main() {
     testSeason();
     testEaves();
     testTree();
+    testPalm();
     testBigTree();
     testGlow();
     if (failures) {
