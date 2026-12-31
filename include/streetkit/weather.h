@@ -77,8 +77,12 @@ struct Foliage {
 
 constexpr float kLeafJitterDays = 9;   // how many days a tree comes before or after the average one
 
+constexpr double kTropic = 23.4;    // degrees: between the tropics no tree drops its leaves for the winter and no lawn dies back
+constexpr float kMidsummer = 190;   // so every day there is this one
+
 // The day of the year as felt in the northern hemisphere: south of the equator the seasons run half a year apart.
 inline float seasonalDay(int dayOfTheYear, double latitudeDegrees) {
+    if (std::fabs(latitudeDegrees) < kTropic) return kMidsummer;
     return static_cast<float>(latitudeDegrees < 0 ? (dayOfTheYear + 182) % 365 : dayOfTheYear);
 }
 
