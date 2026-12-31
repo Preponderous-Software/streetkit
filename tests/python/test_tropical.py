@@ -4,7 +4,7 @@ import numpy as np
 
 from streetkit.adapters.osm_xml_file import sanitize
 from streetkit.adapters.streetkit_tiles import StreetkitTiles
-from streetkit.adapters.streetkit_tiles_v2 import HEADER as V2_HEADER, encode_tile, read_v1_tile
+from streetkit.adapters.streetkit_tiles_v2 import HEADER as V2_HEADER, encode_tile, read_v1_tile, read_v1_tiles
 from streetkit.build import build_all
 from streetkit.core import lod, tropical, tropical_buildings, tropical_shore
 from streetkit.core.lidar import Chunk, Lidar
@@ -86,8 +86,11 @@ def test_the_map_paints_golf_coffee_and_lawns():
 
 def test_a_pool_is_a_bright_sheet_in_a_pale_deck_and_a_track_is_earth():
     tiles, _ = build_tiles(coast(style="tropical"), coast_map(), Coast())
-    seen = {tuple(c) for c in tiles[(0, 0)].meshes["paths"].colors}
+    mesh = tiles[(0, 0)].meshes["paths"]
+    seen = {tuple(c) for c in mesh.colors}
     assert {tropical.POOL, tropical.POOL_DECK, tropical.WALK, tropical.EARTH} <= seen
+    assert all(n[1] > 0.99 for n, c in zip(mesh.normals, mesh.colors) if c == tropical.POOL)
+    assert len(mesh.positions) % 4 == 0 and len(mesh.indices) == len(mesh.positions) * 3 // 2      # all of it quads
 
 
 def test_an_inland_area_has_no_sea(tmp_path):
@@ -142,6 +145,14 @@ def test_a_tile_says_which_trees_are_palms_and_an_older_reader_still_reads_it(tm
     assert len(read_tile(tmp_path / "0_0.tile").trees) == 2                               # the exporters' reader
     v2 = encode_tile(tile)
     assert V2_HEADER.unpack_from(v2)[-1] == 1 and v2.endswith(data[-12:])
+
+
+def test_a_tropical_set_becomes_a_pyramid_that_keeps_its_palms(tmp_path):
+    build_all(coast(style="tropical"), coast_map(), Coast(), StreetkitTiles(tmp_path / "v1"))
+    below = read_v1_tiles(tmp_path / "v1")[1]
+    parent = lod.coarsen(below, 1, 0, 0)
+    assert parent.trees.shape == (2, 8) and sorted(parent.tree_shapes) == sorted(below[(0, 0)].tree_shapes)
+    assert V2_HEADER.unpack_from(encode_tile(parent))[-1] == 1
 
 
 def test_a_far_cluster_is_a_palm_when_most_of_its_trees_are():
