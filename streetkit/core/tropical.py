@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .buildings import Builder, inset_ring
+from .buildings import Builder, inset_ring, triangulate
 from .mesh import clean_ring, points_in_ring, signed_area
 from .terrain import value_noise
 from .tropical_shore import SAND, Field, Grid, Shore, distance_to, mean_near, mix, mottle, paint_shore, shore_of, step
@@ -201,5 +201,15 @@ def draw_pool(mesh, ring_utm: np.ndarray, origin: np.ndarray, ground) -> None:
     top = float(under.max()) + POOL_LIFT
     b = Builder(mesh)
     b.walls(deck, float(under.min()) - 0.3, top, POOL_DECK)
-    b.flat(deck, top, POOL_DECK)
-    b.flat(ring, top + 0.04, POOL)
+    _sheet(mesh, b, deck, top, POOL_DECK)
+    _sheet(mesh, b, ring, top + 0.04, POOL)
+
+
+def _sheet(mesh, b: Builder, ring: np.ndarray, y: float, rgb: tuple) -> None:
+    """A level polygon out of four-cornered faces, which is all a path mesh holds (lod.paint_ribbons): each triangle with a
+    fourth corner in the middle of a side."""
+    for i, j, k in triangulate(ring)[1]:
+        a, c, d = (np.asarray(ring[n], float) for n in (i, j, k))
+        if signed_area(np.array([a, c, d])) < 0:
+            c, d = d, c
+        mesh.quad(b.p(a, y), b.p(c, y), b.p(d, y), b.p((d + a) / 2, y), rgb)
