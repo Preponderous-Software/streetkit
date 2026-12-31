@@ -17,15 +17,15 @@ from .terrain import slope_degrees, value_noise
 SEA_LEVEL = 0.7               # metres above the elevation model's zero: below this is water
 SEA_FAR = (18, 86, 138)       # the open sea, which an app continues to the horizon (include/streetkit/tropical.h)
 # The water's colour by metres from the shore; between two of them it is mixed.
-DEPTHS = [(0.0, (190, 226, 206)), (12.0, (142, 218, 206)), (45.0, (82, 200, 200)), (120.0, (44, 170, 192)),
-          (260.0, (28, 134, 176)), (520.0, (20, 104, 156)), (900.0, SEA_FAR)]
+DEPTHS = [(0.0, (176, 206, 192)), (12.0, (134, 192, 184)), (45.0, (90, 172, 174)), (120.0, (56, 148, 168)),
+          (260.0, (36, 122, 160)), (520.0, (24, 100, 148)), (900.0, SEA_FAR)]
 SEA_REACH = DEPTHS[-1][0]
 REEF = (22, 84, 104)
 REEF_FROM, REEF_FULL, REEF_TO, REEF_END = 50.0, 130.0, 330.0, 560.0   # metres from the shore where patches of reef begin, peak and end
 ROCK_REEF_M = 110.0           # round a rocky shore the water is dark with rock out to here
 EDGE_FADE_M = 350.0           # the shallows narrow to nothing over this much of the area's edge, to meet the open sea
-SAND, SAND_PALE = (226, 200, 150), (238, 218, 176)
-WET_SAND = (176, 146, 104)
+SAND, SAND_PALE = (208, 188, 152), (218, 202, 172)
+WET_SAND = (162, 138, 106)
 FOAM = (236, 244, 238)
 SHORE_SAND_M = 14.0           # an unmapped shore is sand this far from the water, give or take
 SAND_TOP = 3.4                # and no higher than this many metres above the sea

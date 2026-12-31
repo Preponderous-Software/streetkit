@@ -16,6 +16,17 @@ the same bytes as before.
   come from the lidar where there is some.
 - **Trees** are palms or broad evergreens. Neither changes with the seasons.
 
+| Without the style | With it |
+| --- | --- |
+| ![A resort beach without the style: a green sea and brick hotels](images/tropical-before.jpg) | ![The same beach with sand, turquoise water and pale hotels](images/tropical-beach.jpg) |
+
+![Coconut palms and broad trees between pale buildings](images/tropical-palms.jpg)
+
+![A dark lava headland with reef round it](images/tropical-headland.jpg)
+
+These were built from map data and elevation, without lidar. The bright blue at the horizon is the game's own sheet, not yet
+in the colour given below.
+
 ```json
 { "style": "tropical" }
 ```
