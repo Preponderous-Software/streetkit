@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 
 from streetkit.adapters.osm_xml_file import sanitize
@@ -176,3 +178,9 @@ def test_walls_follow_the_lidar():
     mesh = build_tiles(coast(style="tropical"), osm, Coast(), lidar, stats=stats)[0][(0, 0)].meshes["buildings"]
     ys = [p[1] for p in mesh.positions]
     assert stats["height from lidar"] == 1 and 31.0 <= max(ys) - min(ys) < 45.0
+
+
+def test_the_header_an_app_reads_has_the_tiles_sea():
+    text = (Path(__file__).parents[2] / "include/streetkit/tropical.h").read_text()
+    assert "kTropicalSeaSrgb[3] = {%d, %d, %d};" % tropical_shore.SEA_FAR in text
+    assert f"kTropicalSeaLevel = {tropical_shore.SEA_LEVEL}f;" in text

@@ -442,7 +442,7 @@ void testPalmShape() {
     CHECK(foot[0] == 0 && foot[1] == 0 && std::hypot(top[0], top[2]) < 0.17f * 12 && top[1] > 10 && top[1] < 12);
     const PalmMesh trunk = palmTrunkMesh(), crown = palmCrownMesh(), far = palmFarMesh();
     constexpr size_t kBall = 16 * 24 * 2;   // the triangles of Strata's sphere
-    CHECK(trunk.triangles() + crown.triangles() < kBall && far.triangles() < kBall / 6);
+    CHECK(trunk.triangles() + crown.triangles() < kBall && far.triangles() < kBall / 8);
     float low = 0, high = 0, wide = 0;
     for (size_t i = 0; i < crown.positions.size(); i += 3) {
         wide = std::max(wide, std::hypot(crown.positions[i], crown.positions[i + 2]));

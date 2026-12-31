@@ -1,0 +1,78 @@
+# The tropical style
+
+`"style": "tropical"` in `area.json` draws a resort coast, such as Kāʻanapali on Maui. It is opt-in; areas without it build
+the same bytes as before.
+
+- **Sea.** Ground less than 0.7 m above the elevation model's zero is water: pale turquoise at the shore, deeper blue
+  outward, one flat colour from about 900 m. Dark patches of reef lie offshore and round rocky shores.
+- **Beach.** The map's `natural=beach` and `sand`, and the low strip beside the water where the map has none, are sand: dark
+  where the waves wet it, golden above. Where many steep cells stand together near the sea the shore is dark lava rock.
+- **Ground.** Lawn round the buildings and in golf courses, parks and resorts; dry golden grass elsewhere, a little
+  greener in the gulches. Fairways are mown in stripes, with greens, bunkers and water hazards. `landuse=orchard` is rows of
+  shrubs on red-brown soil, and unpaved tracks are that soil too.
+- **Pools** (`leisure=swimming_pool`) are bright level sheets in a pale deck.
+- **Buildings** are white, cream and sand. A wall at least 8.5 m tall and 7 m long has a balcony (lanai) on every storey
+  over the ground floor. Pitched roofs are brown, green or grey-blue. Colours the map gives win. Heights and roof shapes
+  come from the lidar where there is some.
+- **Trees** are palms or broad evergreens. Neither changes with the seasons.
+
+```json
+{ "style": "tropical" }
+```
+
+Run `streetkit sanitize` again after switching it on: for this style it also keeps the tags `golf`, `genus`, `species`,
+`taxon` and `trees`.
+
+## Palms
+
+The first of these that says anything decides (`streetkit/core/tropical_trees.py`):
+
+1. the tree's `genus`, `species` or `taxon`;
+2. its `leaf_type`: `needleleaved` is a conifer, `broadleaved` a broad tree;
+3. in the lidar, a crown narrow for its height (radius up to 0.27 of it, or 0.36 within 150 m of the sea) on a tree of
+   4.5 m or more that stands on watered ground or near the sea;
+4. without lidar, the place: three in four within 150 m of the sea, half in the gardens, none on the slopes.
+
+Without lidar only mapped trees and `natural=tree_row` lines are drawn.
+
+A palm is drawn as an instanced mesh (`include/streetkit/palms.h`), which needs Strata ABI 1.22; on an older one it is a trunk
+and a flat ball. `Stream::treesNear` and `StreamV2::update` place the palms, so an app has nothing to add. All palms together take
+three of Strata's meshes.
+
+| | Triangles |
+| --- | --- |
+| A palm within 75 m | 596 |
+| A palm further off | 84 |
+| A round broadleaf tree, for comparison | 864 |
+
+In the tile, a block after the trees says which are palms ([TILES-v2.md](TILES-v2.md)). An older reader passes over it and
+draws round trees.
+
+## The sea past the map
+
+`include/streetkit/tropical.h` has the colour the tiles' sea ends in. An app that lays a flat sheet of it to the horizon should put
+it `kTropicalSeaDepth` under sea level: the overview lies at least a metre under the tiles, and a higher sheet would hide
+its shallows. Near the edge of the area the shallows narrow to nothing, so that they do not stop at a line.
+
+## Weather
+
+Between the tropics `seasonalDay` is always midsummer, so lawns stay green. The weather is still the app's to choose:
+without a `Climate` of its own it gets Fort Collins', which has snow.
+
+## Limits
+
+- **The shallows are painted by distance from the shore, not surveyed.** No depths are fetched. The reef patches are noise:
+  they do not show where real reef is, and nothing here is fit for swimming or boating by.
+- Lava is a guess from the slope. A steep bank or sea wall can be taken for rock, and flat rock for sand.
+- Which trees are palms is a guess wherever the map does not say. A slender tree of another kind becomes a palm, and palms in a
+  clump that the lidar sees as one wide crown become a broad tree.
+- What is watered is guessed from the map: near buildings and in mapped greens, up to 90 m above the sea.
+- Orchard rows are 6 m apart so that a 2 m grid can show them, run along the longest side of the plot, and are paint,
+  not shrubs.
+- The balconies are the style's, not the real buildings'; so are colours the map does not give.
+- The exporters (`streetkit export`) draw palms as round trees.
+
+## Credits
+
+- Map data © OpenStreetMap contributors, under the [Open Database License](https://www.openstreetmap.org/copyright).
+- Elevation and lidar for the example: USGS 3D Elevation Program.
