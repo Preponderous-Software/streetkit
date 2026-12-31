@@ -18,6 +18,7 @@ LOW_M = 11.0                  # up to three storeys: a building that would have 
 HIP_RISE = 0.42               # rise over half the width
 LANAI_FROM_M = 8.5            # a wall at least this tall has balconies
 LANAI_WALL_M = 7.0            # and at least this long: the short end walls of a tower are plain
+NARROW_M = 4.5                # a wall shorter than this has no room for windows
 LANAI_M = 1.3                 # how far one stands out
 RAIL_M = 1.05                 # its parapet, over the slab
 SLAB_M = 0.25
@@ -45,11 +46,17 @@ def lanai(b: Builder, ring, floor_y, top_y, look: Look, party, street_side, star
     floor, each a dark recess behind a pale parapet, parted into bays; windows on every other wall."""
     tall = top_y - floor_y >= LANAI_FROM_M or start_floor > 0
     long_wall = lambda a, c: tall and look.kind != "shed" and np.linalg.norm(np.asarray(c) - a) >= LANAI_WALL_M and not party(a, c)
-    windows(b, ring, floor_y, top_y, look, lambda a, c: party(a, c) or long_wall(a, c), street_side, start_floor)
+    # A tower on a curve or in steps is made of short walls, which carry the bands on without standing out.
+    narrow = lambda a, c: tall and look.kind != "shed" and np.linalg.norm(np.asarray(c) - a) < NARROW_M and not party(a, c)
+    windows(b, ring, floor_y, top_y, look, lambda a, c: party(a, c) or long_wall(a, c) or narrow(a, c), street_side, start_floor)
     storeys = int((top_y - floor_y + 0.4) // STOREY)
     n = len(ring)
     for i in range(n):
         a, c = np.asarray(ring[i], float), np.asarray(ring[(i + 1) % n], float)
+        if narrow(a, c) and np.linalg.norm(c - a) > 0.8:
+            for k in range(storeys):
+                y = floor_y + k * STOREY
+                b.wall(a, c, y + RAIL_M, min(y + STOREY - SLAB_M - 0.1, top_y - 0.1), RECESS, push=0.03)
         if not long_wall(a, c):
             continue
         length = float(np.linalg.norm(c - a))
