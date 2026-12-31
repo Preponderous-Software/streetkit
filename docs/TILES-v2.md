@@ -140,6 +140,8 @@ header   := "SKTILE02" u32 version  i32 level ix iy  f32 size cell geometric_err
 The body is laid out as in v1. Two changes:
 - `extension := u32 tag u32 bytes <bytes>` blocks let later features add data without a format bump (eras, transit
   stops, road markings, a game's own overlay meshes). A reader skips any tag it does not know.
+  One is known: `TSHP`, a byte a tree in the trees' order (0 as the crown's sign says, 1 a palm, 2 a broadleaf that is green all
+  year), padded to 4 bytes. It is only written for a tile with such trees. A v1 tile has the same block after its last tree.
 - With `compression zstd` each tile is stored as one zstd frame of the whole file, not per field, with the content size in the
   frame header. A stored tile starts with the zstd frame magic (`28 B5 2F FD`) instead of `SKTILE02`. Names and the manifests'
   `bytes` are of the stored bytes, so what a client downloads is what the manifest says. The Python writer uses level 12

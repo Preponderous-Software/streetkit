@@ -24,7 +24,7 @@ constexpr float kPalmApex = 0.42f;         // the crown rises this many crown ra
 constexpr float kPalmDetail = 75.0f;       // metres: nearer palms have all their fronds
 constexpr float kPalmReach = 1.6f;         // palms are cheap, so they are drawn this many times as far as other trees
 constexpr float kPalmStep = 4.0f;          // metres the viewer moves before the palms around are chosen again
-constexpr int kPalmFronds = 14, kPalmFarFronds = 9;
+constexpr int kPalmFronds = 16, kPalmFarFronds = 9;
 
 // Where one palm stands and how it differs from the next, all from its place, so that a tile reloads the same.
 struct Palm {
@@ -58,8 +58,8 @@ struct PalmMesh {
     void quad(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { indices.insert(indices.end(), {a, b, c, a, c, d}); }
 };
 
-// A trunk one metre tall, bent toward +x by kPalmBend, `radius` thick at the foot; the matrix leans it further.
-inline void addPalmTrunk(PalmMesh& m, int sides, int rings, float radius, float bend, const std::array<float, 3>& bark) {
+// A trunk `tall` metres tall, bent toward +x by kPalmBend, `radius` thick at the foot; the matrix leans it further.
+inline void addPalmTrunk(PalmMesh& m, int sides, int rings, float radius, float tall, float bend, const std::array<float, 3>& bark) {
     const uint32_t first = static_cast<uint32_t>(m.positions.size() / 3);
     for (int i = 0; i <= rings; ++i) {
         const float s = static_cast<float>(i) / static_cast<float>(rings);
@@ -67,7 +67,7 @@ inline void addPalmTrunk(PalmMesh& m, int sides, int rings, float radius, float 
         const float light = i % 2 == 0 ? 1.0f : 0.86f;                                                     // the rings of old fronds
         for (int k = 0; k < sides; ++k) {
             const float a = 6.2831853f * static_cast<float>(k) / static_cast<float>(sides), c = std::cos(a), n = std::sin(a);
-            m.vertex({bend * s * s + thick * c, s, thick * n}, {c, 0, n}, {bark[0] * light, bark[1] * light, bark[2] * light});
+            m.vertex({bend * s * s + thick * c, s * tall, thick * n}, {c, 0, n}, {bark[0] * light, bark[1] * light, bark[2] * light});
         }
     }
     const auto at = [&](int ring, int k) { return first + static_cast<uint32_t>(ring * sides + k % sides); };
@@ -86,7 +86,7 @@ inline void addPalmCrown(PalmMesh& m, int fronds, int segments, bool teeth, floa
         float angle = 1.12f - 1.35f * age + wobble;                                           // above the horizon at the trunk
         const float bend = 1.75f - 0.55f * age, length = 1.24f - 0.10f * age + 0.5f * wobble, step = length / static_cast<float>(segments);
         const float shade = 1.12f - 0.42f * age;                                              // the old ones hang in the shade
-        const float dry = age > 0.88f ? 1.0f : 0.0f;                                          // and the oldest are turning brown
+        const float dry = age > 0.93f ? 1.0f : 0.0f;                                          // and the oldest are turning brown
         float out = 0.015f, up = 0;
         std::array<uint32_t, 3> last{};
         const int points = teeth ? segments * 2 : segments;
@@ -95,7 +95,7 @@ inline void addPalmCrown(PalmMesh& m, int fronds, int segments, bool teeth, floa
             const float full = 0.185f * std::pow(std::sin(3.14159f * std::min(0.06f + 0.94f * t, 1.0f)), 0.6f) * (1.0f - 0.35f * t);
             const float wide = teeth && i % 2 == 1 ? full * 0.62f : full, droop = 0.55f * wide;
             const float nx = -std::sin(angle), ny = std::cos(angle);
-            const std::array<float, 3> green = {shade * (0.95f + 0.35f * t + 1.6f * dry), shade * (0.95f + 0.2f * t), shade * (0.9f + 0.1f * t)};
+            const std::array<float, 3> green = {shade * (0.95f + 0.35f * t + 0.9f * dry), shade * (0.95f + 0.2f * t), shade * (0.9f + 0.1f * t)};
             const auto place = [&](float side, float drop) {
                 const float x = out * c - side * s, z = out * s + side * c;
                 return std::array<float, 3>{x, foot + (up - drop) * tall, z};
@@ -120,7 +120,7 @@ constexpr std::array<float, 3> kPalmBark = {0.21f, 0.165f, 0.12f};
 
 inline PalmMesh palmTrunkMesh() {
     PalmMesh m;
-    addPalmTrunk(m, 6, 7, 0.0155f, kPalmBend, kPalmBark);
+    addPalmTrunk(m, 6, 7, 0.0128f, 1, kPalmBend, kPalmBark);
     return m;
 }
 
@@ -133,9 +133,10 @@ inline PalmMesh palmCrownMesh() {
 // The whole of a palm that is far off, one crown radius wide and one metre tall. Its colours are the crown's; the trunk's are divided by
 // an ordinary crown's, which the instance's tint multiplies back.
 inline PalmMesh palmFarMesh() {
+    constexpr float kFoot = 0.9f;   // of the crown, as a share of the height
     PalmMesh m;
-    addPalmTrunk(m, 3, 2, 0.075f, 0, {1.9f, 0.85f, 1.9f});
-    addPalmCrown(m, kPalmFarFronds, 3, false, 0.86f, 0.30f);
+    addPalmTrunk(m, 3, 2, 0.06f, kFoot, 0, {1.9f, 0.85f, 1.9f});
+    addPalmCrown(m, kPalmFarFronds, 2, false, kFoot, 0.24f);
     return m;
 }
 

@@ -48,6 +48,9 @@ OpenStreetMap, USGS elevation and USGS lidar._
   bell gables, windmills get their sails, lanes are paved, ground at sea level is sea, and a steep face is banded
   volcanic rock. It needs no lidar: use `"elevation": "copernicus"`, `"terrain": "mountain"` and
   `"ground": "dry"`. Without it, nothing changes (docs/CYCLADES.md).
+- **A tropical coast.** With `"style": "tropical"`, the sea goes from turquoise shallows to deep blue over a sandy beach, coconut
+  palms and broad green trees stand in watered lawns and golf courses, the slopes behind are dry gold, and hotels are pale with a
+  balcony on every storey. The shallows are painted by distance, not surveyed. Without it, nothing changes (docs/TROPICAL.md).
 - **Eras.** With `"eras"` (a name and a lidar survey each), the area is built once per survey, with the buildings and
   heights that survey saw, and a list of what was built, torn down or changed between them; the C++ switches eras and
   can mark the changes (docs/ERAS.md). Without it, nothing changes.

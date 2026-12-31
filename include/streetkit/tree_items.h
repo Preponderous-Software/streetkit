@@ -24,6 +24,7 @@ constexpr int kJuniperLumps = 4;
 constexpr float kJuniperSage[3] = {0.34f, 0.40f, 0.30f};   // the dusty grey-green of juniper foliage
 
 constexpr float kPalmTrunkWidth = 0.32f;
+constexpr float kBigEvergreen = 9.0f;   // metres: a lower one is a single ball, which costs half as much
 
 // Marks the items of a tree that is green whatever the season (weather.h): a conifer, a palm, a tropical tree. Strata's primitives are opaque and
 // carry the alpha without using it, and it clamps to 1 on the way out.
@@ -46,10 +47,14 @@ inline void appendTreeItems(const Tree& t, float offsetX, float offsetZ, std::ve
         out.push_back({STRATA_PRIMITIVE_SPHERE, {x, t.y + t.height - tuft * 0.5f, z}, {r * 1.7f, tuft, r * 1.7f}, {t.r, t.g, t.b, kEvergreenAlpha}});
         return;
     }
-    if (t.shape == TreeShape::Evergreen) {   // a monkeypod's umbrella: broad and flat, two layers of it on a trunk that shows
+    if (t.shape == TreeShape::Evergreen) {   // a broad, flat umbrella on a trunk that shows; a big tree has a second layer to it
         const float crown = std::min(t.height * 0.62f, t.crownRadius() * 1.3f), wide = t.crownRadius() * 2, tone = 0.88f + 0.24f * treeHash(t.x, t.z);
         const float trunk = t.height - crown * 0.6f, thick = std::max(kTrunkRadius, t.height * 0.05f);
         out.push_back({STRATA_PRIMITIVE_CYLINDER, {x, t.y + trunk * 0.5f, z}, {thick, trunk * 0.5f, thick}, {0.12f, 0.085f, 0.055f, 1}});
+        if (t.height < kBigEvergreen) {
+            out.push_back({STRATA_PRIMITIVE_SPHERE, {x, t.y + t.height - crown * 0.5f, z}, {wide, crown, wide}, {t.r * tone, t.g * tone, t.b * tone, kEvergreenAlpha}});
+            return;
+        }
         out.push_back({STRATA_PRIMITIVE_SPHERE, {x, t.y + t.height - crown * 0.62f, z}, {wide, crown * 0.76f, wide}, {t.r * tone * 0.85f, t.g * tone * 0.85f, t.b * tone * 0.85f, kEvergreenAlpha}});
         out.push_back({STRATA_PRIMITIVE_SPHERE, {x, t.y + t.height - crown * 0.36f, z}, {wide * 0.74f, crown * 0.72f, wide * 0.74f}, {t.r * tone, t.g * tone, t.b * tone, kEvergreenAlpha}});
         return;
