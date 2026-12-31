@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import cyclades
+from . import cyclades, tropical
 from .cyclades_lanes import lane_faces
 from .cyclades_terraces import Terrace, carve, floor_of
 from .area import Area, tile_north_west, tile_of
@@ -95,6 +95,8 @@ def build_overview(area: Area, osm: OsmData, painted: list, dem, datum: float) -
         window = (slice(r0, r1 + 1), slice(c0, c1 + 1))
         colours[window][points_in_ring(gx[window], gy[window], ring)] = rgb
 
+    if area.style == "tropical":
+        colours = tropical.paint(tropical.ground_of(area, osm, dem), painted, dem.height(gx, gy), gx, gy).astype(np.float32)
     if area.style == "cyclades":
         shore = dem.height(gx, gy)
         cyclades.paint_sea(flat := np.clip(colours, 0, 255).astype(np.uint8), shore, gx, gy)
@@ -117,8 +119,9 @@ def build_overview(area: Area, osm: OsmData, painted: list, dem, datum: float) -
             continue
         for a, b in zip(f.line, f.line[1:]):
             cover(roads, *((a + b) / 2), float(np.linalg.norm(b - a)) * width)
-    island = area.style == "cyclades"
-    for grid, rgb in ((roofs, cyclades.ROOFS[0] if island else OVERVIEW_ROOF), (roads, cyclades.ROAD if island else ASPHALT)):
+    roof_rgb, road_rgb = {"cyclades": (cyclades.ROOFS[0], cyclades.ROAD), "tropical": (tropical.ROOF_FROM_AFAR, tropical.ROAD)}.get(
+        area.style, (OVERVIEW_ROOF, ASPHALT))
+    for grid, rgb in ((roofs, roof_rgb), (roads, road_rgb)):
         # Smoothed over its neighbours, so a suburb reads as an even tone rather than speckle.
         pad = np.pad(grid, 1, mode="edge")
         smooth = sum(pad[1 + dy:rows + 1 + dy, 1 + dx:cols + 1 + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9
@@ -138,6 +141,7 @@ class Tile:
     terraces: list = field(default_factory=list)     # cyclades ledges that reach into the tile (cyclades_terraces.py)
     trees: list = field(default_factory=list)
     rocks: object = None                             # core/rocks.py, when the area asks for real rock shapes
+    ground: object = None                            # tropical.Ground, shared by every tile of a tropical area
 
 
 def _inside(east: float, north: float, area: Area, keys: set) -> tuple[int, int] | None:
@@ -217,6 +221,11 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
             tiles[key].footprints.extend(clean_ring(r) for r in f.rings)
     stats.update(context.stats)
 
+    if area.style == "tropical":
+        _place_pools(tiles, area, osm, dem, datum, (ox, on), keys)
+        ground = tropical.ground_of(area, osm, dem)
+        for tile in tiles.values():
+            tile.ground = ground
     detailed = area.roads == "detailed"
     if detailed:
         _place_roads(tiles, area, osm, dem, datum, (ox, on), keys)
@@ -239,6 +248,8 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
             if is_path:
                 _place_lane(tiles, f.line, width, hw == "steps", dem, datum, (ox, on), keys, area)
                 continue
+        if area.style == "tropical":
+            rgb = tropical.way_colour(f.tags, is_path)
         for quad in ribbon_quads(f.line, width):
             ce, cn = np.mean(quad, axis=0)
             key = _inside(float(ce), float(cn), area, keys)
@@ -320,6 +331,14 @@ def _place_terraces(tiles: dict, area: Area, buildings: list, dem, datum: float)
                 tiles[(ix, iy)].terraces.append(Terrace(ring, floor))
 
 
+def _place_pools(tiles: dict, area: Area, osm: OsmData, dem, datum: float, origin: tuple, keys: set) -> None:
+    ground = lambda ring: dem.height(ring[:, 0], ring[:, 1]) - datum
+    for ring in tropical.pool_rings(osm):
+        key = _inside(*ring.mean(axis=0), area, keys)
+        if key is not None:
+            tropical.draw_pool(tiles[key].meshes["paths"], ring, np.array(origin), ground)
+
+
 def _place_lane(tiles: dict, line, width: float, stairs: bool, dem, datum: float, origin: tuple, keys: set, area: Area) -> None:
     ground = lambda east, north: dem.height(east, north) - datum
     for corners, rgb in lane_faces(np.asarray(line, float), width, stairs, ground):
@@ -361,6 +380,8 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     heights = dem.height(gx, gz) - datum
     east, north = gx[1:-1, 1:-1], gz[1:-1, 1:-1]
     colours = np.clip(np.rint(ground_colours(east, north, area.ground, GRASS)), 0, 255).astype(np.uint8)
+    if tile.ground is not None:
+        return samples, heights.astype(np.float32), tropical.paint(tile.ground, osm_painted, heights[1:-1, 1:-1] + datum, east, north)
     mountain = area.terrain == "mountain"
     island = area.style == "cyclades"
     if mountain:
@@ -396,9 +417,11 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     return samples, heights.astype(np.float32), colours
 
 
-def painted_areas(osm: OsmData, terrain: str = "") -> list:
+def painted_areas(osm: OsmData, terrain: str = "", style: str = "") -> list:
     """Every area OSM paints, largest first so smaller ones lie on top. A mountain terrain also paints bare rock, scree
-    and the strip along a cliff."""
+    and the strip along a cliff. The tropical style has its own list."""
+    if style == "tropical":
+        return tropical.painted_areas(osm)
     out = []
     for f in osm.areas:
         if "building" in f.tags:
