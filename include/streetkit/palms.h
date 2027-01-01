@@ -9,10 +9,11 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <vector>
 
 #include "strata/strata.h"
+
+#include "plant_mesh.h"
 #include "tile.h"
 #include "tree_items.h"
 
@@ -43,20 +44,7 @@ inline Palm palmOf(const Tree& t, float offsetX, float offsetZ) {
     return {t.x + offsetX, t.y, t.z + offsetZ, t.height, t.crownRadius(), t.r, t.g, t.b, 6.2832f * first, kPalmLean * (second - 0.15f)};
 }
 
-struct PalmMesh {
-    std::vector<float> positions, normals, colors;
-    std::vector<uint32_t> indices;
-    size_t triangles() const { return indices.size() / 3; }
-
-    uint32_t vertex(const std::array<float, 3>& p, std::array<float, 3> n, const std::array<float, 3>& rgb) {
-        const float length = std::max(std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1e-6f);
-        positions.insert(positions.end(), p.begin(), p.end());
-        for (float c : n) normals.push_back(c / length);
-        colors.insert(colors.end(), rgb.begin(), rgb.end());
-        return static_cast<uint32_t>(positions.size() / 3 - 1);
-    }
-    void quad(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { indices.insert(indices.end(), {a, b, c, a, c, d}); }
-};
+using PalmMesh = PlantMesh;
 
 // A trunk `tall` metres tall, bent toward +x by kPalmBend, `radius` thick at the foot; the matrix leans it further.
 inline void addPalmTrunk(PalmMesh& m, int sides, int rings, float radius, float tall, float bend, const std::array<float, 3>& bark) {
@@ -144,13 +132,7 @@ inline PalmMesh palmFarMesh() {
 class PalmField {
 public:
     // Whether this Strata can draw one mesh many times; without it the caller draws palmItems.
-    static bool supported() {
-#if STRATA_ABI_MINOR >= 22
-        return strata_abi_minor() >= 22;
-#else
-        return false;
-#endif
-    }
+    static bool supported() { return plantMeshesSupported(); }
     int meshes() const { return ready_ ? 3 : 0; }
     int near() const { return near_; }          // drawn with all their fronds
     int far() const { return far_; }
@@ -177,19 +159,16 @@ public:
             const float h = p.trunkHeight(), c = std::cos(p.turn), s = std::sin(p.turn), lean = p.lean * h;
             const float tint[4] = {p.r, p.g, p.b, 1};
             if (d <= kPalmDetail) {
-                put(trunks_, {h * c, 0, -h * s}, {lean * c, h, -lean * s}, {h * s, 0, h * c}, {p.x, p.y, p.z}, kPalmPlain);
-                put(crowns_, {p.radius * c, 0, -p.radius * s}, {0, p.radius, 0}, {p.radius * s, 0, p.radius * c}, {p.x + top[0], p.y + top[1], p.z + top[2]}, tint);
+                putPlant(trunks_, {h * c, 0, -h * s}, {lean * c, h, -lean * s}, {h * s, 0, h * c}, {p.x, p.y, p.z}, kPalmPlain);
+                putPlant(crowns_, {p.radius * c, 0, -p.radius * s}, {0, p.radius, 0}, {p.radius * s, 0, p.radius * c}, {p.x + top[0], p.y + top[1], p.z + top[2]}, tint);
             } else {
-                put(distant_, {p.radius * c, 0, -p.radius * s}, {top[0], p.height, top[2]}, {p.radius * s, 0, p.radius * c}, {p.x, p.y, p.z}, tint);
+                putPlant(distant_, {p.radius * c, 0, -p.radius * s}, {top[0], p.height, top[2]}, {p.radius * s, 0, p.radius * c}, {p.x, p.y, p.z}, tint);
             }
         });
         if (!ready_ && trunks_.empty() && distant_.empty()) return true;
-        if (!ready_ && !create(engine)) return false;
-        for (size_t k = 0; k < 3; ++k) {
-            const std::vector<StrataMeshInstance>& list = k == 0 ? trunks_ : k == 1 ? crowns_ : distant_;
-            const uint32_t count = static_cast<uint32_t>(std::min(list.size(), static_cast<size_t>(kPalmMost)));
-            if (strata_set_mesh_instances(engine, ids_[k], list.data(), count) != STRATA_OK) return complain("palms");
-        }
+        if (!ready_ && !addPlantMeshes(engine, "palms", std::array<PalmMesh, 3>{palmTrunkMesh(), palmCrownMesh(), palmFarMesh()}, ids_)) return false;
+        ready_ = true;
+        if (!setPlants(engine, "palms", ids_[0], trunks_) || !setPlants(engine, "palms", ids_[1], crowns_) || !setPlants(engine, "palms", ids_[2], distant_)) return false;
         near_ = static_cast<int>(crowns_.size());
         far_ = static_cast<int>(distant_.size());
         x_ = x, z_ = z, reach_ = reach;
@@ -202,53 +181,13 @@ public:
     }
 
 private:
-    static constexpr uint32_t kPalmMost = 8192;
     static constexpr float kPalmPlain[4] = {1, 1, 1, 1};
-
-    static bool complain(const char* what) {
-        std::fprintf(stderr, "streetkit: %s: %s\n", what, strata_last_error());
-        return false;
-    }
 
     bool stale_ = true, ready_ = false;
     int near_ = 0, far_ = 0;
     float x_ = 0, z_ = 0, reach_ = 0;
     uint32_t ids_[3] = {0, 0, 0};
 #if STRATA_ABI_MINOR >= 22
-    static void put(std::vector<StrataMeshInstance>& out, const std::array<float, 3>& x, const std::array<float, 3>& y, const std::array<float, 3>& z,
-                    const std::array<float, 3>& at, const float tint[4]) {
-        StrataMeshInstance i{};
-        for (size_t k = 0; k < 3; ++k) i.model[k] = x[k], i.model[4 + k] = y[k], i.model[8 + k] = z[k], i.model[12 + k] = at[k];
-        i.model[15] = 1;
-        for (size_t k = 0; k < 4; ++k) i.tint[k] = tint[k];
-        out.push_back(i);
-    }
-
-    bool create(StrataEngine* engine) {
-        const PalmMesh meshes[3] = {palmTrunkMesh(), palmCrownMesh(), palmFarMesh()};
-        for (size_t k = 0; k < 3; ++k) {
-            StrataTexturedMesh mesh{};
-            mesh.mesh.positions = meshes[k].positions.data();
-            mesh.mesh.normals = meshes[k].normals.data();
-            mesh.mesh.colors = meshes[k].colors.data();
-            mesh.mesh.indices = meshes[k].indices.data();
-            mesh.mesh.vertex_count = static_cast<int32_t>(meshes[k].positions.size() / 3);
-            mesh.mesh.index_count = static_cast<int32_t>(meshes[k].indices.size());
-            StrataMaterial leaf{};
-            leaf.flags = STRATA_MATERIAL_DOUBLE_SIDED;   // a frond is one layer of triangles
-            leaf.normal_scale = 1;
-            if (strata_add_instanced_mesh(engine, &mesh, kPalmMost, &ids_[k]) != STRATA_OK || strata_set_mesh_material(engine, ids_[k], &leaf) != STRATA_OK) {
-                complain("palm mesh");
-                for (size_t j = 0; j <= k; ++j)
-                    if (ids_[j] != 0) strata_remove_mesh(engine, ids_[j]);
-                ids_[0] = ids_[1] = ids_[2] = 0;
-                return false;
-            }
-        }
-        ready_ = true;
-        return true;
-    }
-
     std::vector<StrataMeshInstance> trunks_, crowns_, distant_;
 #endif
 };
