@@ -113,6 +113,9 @@ build reads beside the sample (a way with the same id takes the place of the map
 | `building=bungalow`, `roof:shape=flat`, `roof:direction` | a covered lanai on posts; with `lanai=walled`, a dining terrace behind a low timber wall |
 | `building=*`, `lanai=round` | a tower with half-round balconies |
 | `building=hedge`, `parasol`, `lamp`, `lounger`, `cabana`, `table`, `planter` | what stands about a pool |
-| `building=bed`, `shrub`, `paving` | a garden: a bed of dark mulch with an edging, a bush or a ti plant, a paved terrace |
+| `building=bed`, `shrub`, `paving`, `pathlight` | a garden: a bed of dark mulch with an edging, a bush or a ti plant, a paved terrace, a low light beside a path |
+
+At night a stream with `litGlass` in its config lights these buildings' own panes a room at a time, and the globes of `lamp` and
+`pathlight` and the lanterns beside the bungalows' doors, each with a pool of light (`include/streetkit/night_glass.h`).
 
 The outline of a bungalow is its roof's. `lanai` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.

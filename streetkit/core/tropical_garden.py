@@ -11,7 +11,8 @@ from .buildings import Builder, rotate, unrotate
 
 LEAVES, LEAVES_TOP = (62, 84, 44), (88, 116, 58)
 YELLOW, STRIPE, WHITE = (244, 176, 36), (250, 226, 170), (236, 234, 226)
-MINT, GLOBE = (168, 206, 198), (240, 240, 232)
+MINT, GLOBE = (168, 206, 198), (240, 240, 232)          # what is GLOBE lights at night (include/streetkit/night_glass.h)
+BOLLARD = (62, 58, 52)
 # What a garden's shrubs are: the colours of a bush's leaves, one leaf after another, and of a ti's.
 BUSHES = [((196, 176, 66), (92, 128, 50), (206, 126, 52)), ((170, 58, 44), (96, 112, 46), (206, 150, 60)), ((150, 166, 92), (112, 140, 66), (196, 200, 140)),
           ((74, 116, 50), (92, 136, 58), (60, 100, 46)), ((84, 124, 54), (206, 70, 96), (70, 110, 48))]      # croton, dracaena, hibiscus
@@ -91,6 +92,14 @@ def _lamp(b, plan, at, g, key) -> None:
     b.flat(_ring(at, 0.2), g + 2.58, MINT)
 
 
+def _pathlight(b, plan, at, g, key) -> None:
+    """A low light beside a path."""
+    b.walls(_ring(at, 0.06), plan.base, g + 0.5, BOLLARD)
+    b.walls(_ring(at, 0.07), g + 0.5, g + 0.66, GLOBE)
+    b.walls(_ring(at, 0.12), g + 0.66, g + 0.71, BOLLARD)
+    b.flat(_ring(at, 0.12), g + 0.71, BOLLARD)
+
+
 def _lounger(b, plan, at, g, key) -> None:
     """Its back is at the end the outline begins with."""
     b.walls(plan.ring, g + 0.28, g + 0.36, WHITE)
@@ -167,6 +176,15 @@ def chair(b: Builder, at, back, y: float) -> None:
         b.face([b.p(c - s, y + 0.45), b.p(c + s, y + 0.45), b.p(c + s, y + 0.85), b.p(c - s, y + 0.85)], [(0, 1, 2), (0, 2, 3)], WICKER, (back[0] * side, 0.0, -back[1] * side))
 
 
+def sitting(b: Builder, at, along, out, y: float) -> None:
+    """Two chairs with their backs to a wall and a low table between them, in the middle of `at`; `along` the wall, `out` from it."""
+    for side in (-1, 1):
+        chair(b, at + along * (side * 0.62), -out, y)
+    top = at + out * 0.05 + np.array([along * u + out * v for u, v in ((-0.2, -0.2), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2))])
+    b.walls(top, y, y + 0.42, WOOD)
+    b.flat(top, y + 0.42, WOOD)
+
+
 def _planter(b, plan, at, g, key) -> None:
     """A small palm in a ribbed pot."""
     _cone(b, _ring(at, 0.24), g, _ring(at, 0.34), g + 0.55, MINT)
@@ -178,6 +196,6 @@ def _square(at, half: float, angle: float) -> np.ndarray:
     return at + unrotate(np.array([(-half, -half), (half, -half), (half, half), (-half, half)]), angle)
 
 
-DRAWN = {"hedge": _hedge, "parasol": _parasol, "lamp": _lamp, "lounger": _lounger, "cabana": _cabana, "shrub": _shrub, "bed": _bed,
+DRAWN = {"hedge": _hedge, "parasol": _parasol, "lamp": _lamp, "pathlight": _pathlight, "lounger": _lounger, "cabana": _cabana, "shrub": _shrub, "bed": _bed,
          "paving": _paving, "table": _table, "planter": _planter}
 KINDS = tuple(DRAWN)

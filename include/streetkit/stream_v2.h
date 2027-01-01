@@ -27,6 +27,7 @@
 #include "manifest_v2.h"
 #include "mesh_budget.h"
 #include "night.h"
+#include "night_glass.h"
 #include "night_textures.h"
 #include "broad_trees.h"
 #include "palms.h"
@@ -53,6 +54,7 @@ struct LodStreamConfig {
     double aspect = 16.0 / 9.0;        // viewport width / height, for the frustum
     int maxTiles = 256;                // drawn at once, at most; Strata's meshes usually allow fewer (see mesh_budget.h)
     int terrainBands = 1;              // meshes a tile's ground is cut into
+    bool litGlass = false;              // at night the buildings' own panes and the garden lamps light (night_glass.h), not windows put on plain walls
     int nightTiles = kBudgetNightTiles; // level 0 tiles with night meshes, at most; the plan keeps room for kBudgetNightTiles
     int reservedMeshes = 8;            // of Strata's, kept for the host
     int maxRequests = 8;               // tiles being downloaded or waiting to be uploaded, at most
@@ -576,7 +578,7 @@ private:
         if (!textures_.created() && !writeNightTextures()) return;
         const float ox = offsetX(r.id), oz = offsetZ(r.id);
         for (const TileMesh& m : r.tile.meshes)
-            if (m.kind == 0 && !addNight(r, litWindows(m, ox, oz), textures_.windows)) return;
+            if (m.kind == 0 && !addNight(r, config_.litGlass ? litGlass(m, ox, oz) : litWindows(m, ox, oz), textures_.windows)) return;
         r.lamps = lampsOf(r);
         lampsStale_ = true;
         addNight(r, poolsOf(r), textures_.pool);
@@ -593,13 +595,16 @@ private:
         return out;
     }
 
-    // The pools of those lamps.
+    // The pools of those lamps, and of the garden lamps among the buildings.
     GlowMesh poolsOf(const Resident& r) const {
         GlowMesh pools;
         const double size = root_->tileSize;
         const float ox = offsetX(r.id), oz = offsetZ(r.id);
         const auto ground = [&](float x, float z) { return r.tile.heightAt(std::clamp(x - ox, 0.0f, static_cast<float>(size)), std::clamp(z - oz, 0.0f, static_cast<float>(size))); };
         for (const Lamp& lamp : r.lamps) addPool(pools, static_cast<float>(lamp.east - east(0)), static_cast<float>(north(0) - lamp.north), ground);
+        if (config_.litGlass)
+            for (const TileMesh& m : r.tile.meshes)
+                if (m.kind == 0) addGlobePools(pools, m, ox, oz, ground);
         return pools;
     }
 
