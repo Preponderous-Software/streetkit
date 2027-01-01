@@ -716,6 +716,34 @@ bool settle(Stream& s, float x, float z, int most = 4000) {
     return true;
 }
 
+void testCoarseGround(StrataEngine* e) {
+    World w;
+    w.samples = 9;
+    StreamConfig c = config(450);
+    Stream plain(e, w.manifest, kStart, c, w.source());
+    CHECK(settle(plain, 50, 50));
+    CHECK(plain.coarseTiles() == 0);
+    c.coarseGroundFrom = 150;
+    Stream s(e, w.manifest, kStart, c, w.source());
+    CHECK(settle(s, 50, 50));
+    CHECK(s.tileCount() == plain.tileCount());
+    CHECK(s.meshes() == plain.meshes() + s.tileCount());   // one more a tile
+    // Tiles 0, 1 and 2 begin 0, 50 and 150 m away: the rest are far.
+    CHECK(s.coarseTiles() == s.tileCount() - 3);
+    CHECK(s.groundAt(450, 50) == plain.groundAt(450, 50));   // what is walked on is the full ground, whichever is drawn
+    const int far = s.coarseTiles();
+    CHECK(s.update(45, 50, 0));                              // 155 m from tile 2: far
+    CHECK(s.coarseTiles() == far + 1);
+    CHECK(s.update(55, 50, 0));                              // 145 m: near enough only from 127.5 m
+    CHECK(s.coarseTiles() == far + 1);
+    CHECK(s.update(80, 50, 0));
+    CHECK(s.coarseTiles() == far);
+    w.samples = 8;                                           // an odd number of quads: no half of it
+    Stream odd(e, w.manifest, kStart, c, w.source());
+    CHECK(settle(odd, 50, 50));
+    CHECK(odd.coarseTiles() == 0 && odd.meshes() == plain.meshes());
+}
+
 void testWideViewFits(StrataEngine* e) {
     // 60 tiles in a row in view at once, each wanting 6 bands of ground: 60 x 7 meshes would be 420.
     World w(2, 60);
@@ -1024,6 +1052,7 @@ int main() {
     group(testStaged);
     group(testProgress);
     group(testBandsAndPieces);
+    group(testCoarseGround);
     group(testBandsDraw);
     group(testMaxLoads);
     group(testAbandon);

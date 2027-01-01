@@ -21,6 +21,7 @@ struct StreamConfig {
     int reservedMeshes = 8;    // of Strata's meshes, kept free for the host's own and for what the plan misjudged
     int meshChunkTriangles = 0; // a building mesh with more triangles goes up in pieces of this many, one per step (0: whole); needs spare meshes
     double uploadBudgetMs = 0; // milliseconds of a tile's upload one update() may spend, in steps of one mesh; 0 = a whole tile
+    float coarseGroundFrom = 0;   // metres: a tile further off than this is drawn with a quarter of its ground's triangles (terrain_mesh.h); 0 never
     bool litGlass = false;     // at night the buildings' own panes and the garden lamps light (night_glass.h), not windows put on plain walls
 };
 

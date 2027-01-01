@@ -106,6 +106,7 @@ public:
             if (worked && spent()) break;   // planning and unloading may use the whole budget: a tile still gets its first step
             if (!work(k)) return false;
         }
+        chooseGround(x, z);
         return true;
     }
 
@@ -268,6 +269,7 @@ public:
     // allowed for. Loading goes on when a tile unloads. What is held keeps drawing.
     bool meshLimitReached() const { return blocked_; }
     int peakMeshes() const { return peakMeshes_; }
+    int coarseTiles() const { return static_cast<int>(std::count_if(tiles_.begin(), tiles_.end(), [](const auto& t) { return t.second.far; })); }   // drawn with their coarse ground
     int tileCount() const { return static_cast<int>(tiles_.size()); }
     int waiting() const { return waiting_; }
     float viewRadius() const { return config_.loadRadius; }
@@ -288,6 +290,9 @@ private:
     struct Loaded {
         Tile tile;
         std::vector<uint32_t> ids, night;  // every mesh, and those that are only for the dark
+        std::vector<uint32_t> ground;      // the meshes of its ground, when it has a coarse one too
+        uint32_t coarse = 0;               // that one, or 0
+        bool far = false;                  // which of the two is drawn
         size_t treeBegin = 0, treeCount = 0;   // its range of Stream::trees_
         std::vector<Palm> palms;
         std::vector<BroadTree> broad;
@@ -321,6 +326,28 @@ private:
         mesh.vertex_count = static_cast<int32_t>(d.pos.size() / 3);
         mesh.index_count = static_cast<int32_t>(d.idx.size());
         return add(mesh, l);
+    }
+
+    // A second, coarser ground for a tile, where the config asks for one and there is a mesh to spare.
+    bool wantsCoarse(const Tile& t) const {
+        return config_.coarseGroundFrom > 0 && coarseTerrainFits(t) && meshCount_ + 1 + kBudgetNightMeshes + meshesToCome() + config_.reservedMeshes <= STRATA_MAX_MESHES;
+    }
+
+    // Draws a tile's coarse ground or its full one.
+    void showGround(Loaded& l, bool far) {
+        if (l.coarse == 0 || l.far == far) return;
+        l.far = far;
+        for (uint32_t id : l.ground) check(strata_set_mesh_visible(engine_, id, far ? 0 : 1), "ground");
+        check(strata_set_mesh_visible(engine_, l.coarse, far ? 1 : 0), "ground");
+    }
+    // Every tile's ground for a viewer at (x, z). A tile changes back a little nearer than it changed, so that standing at the
+    // distance does not make it flicker.
+    void chooseGround(float x, float z) {
+        if (config_.coarseGroundFrom <= 0) return;
+        for (auto& entry : tiles_) {
+            const double away = tileDistance(entry.first, east(x), north(z), m_.tileSize);
+            showGround(entry.second, away > static_cast<double>(config_.coarseGroundFrom) * (entry.second.far ? 0.85 : 1.0));
+        }
     }
 
     bool writeNightTextures() {
@@ -389,7 +416,7 @@ private:
         TileKey key;
         Loaded l;
         float ox = 0, oz = 0;
-        enum Stage { Terrain, TerrainUpload, Meshes, Solids, Windows, Pools, Holiday, Finish } stage = Terrain;
+        enum Stage { Terrain, TerrainUpload, CoarseTerrain, Meshes, Solids, Windows, Pools, Holiday, Finish } stage = Terrain;
         size_t next = 0;
         bool night = false;
         TerrainData terrain;   // between its two steps
@@ -530,6 +557,8 @@ private:
         return meshCount_ + extra + night + meshesToCome() + config_.reservedMeshes <= STRATA_MAX_MESHES;
     }
 
+    static Pending::Stage afterTerrain(const Pending& p) { return p.l.tile.meshes.empty() ? Pending::Solids : Pending::Meshes; }
+
     // Does the next step of the tile in progress. Returns false when Strata refuses something.
     bool step(Pending& p) {
         const auto t0 = Clock::now();
@@ -546,8 +575,16 @@ private:
             ok = addTerrain(p.terrain, p.l);
             p.terrain = TerrainData{};
             if (++p.band + 1 < p.rows.size()) p.stage = Pending::Terrain;   // the next band
-            else p.stage = p.l.tile.meshes.empty() ? Pending::Solids : Pending::Meshes;
+            else p.stage = wantsCoarse(p.l.tile) ? Pending::CoarseTerrain : afterTerrain(p);
             break;
+        case Pending::CoarseTerrain: {
+            spent = &times_.terrain;
+            std::vector<uint32_t> ground = p.l.ids;
+            ok = addTerrain(buildCoarseTerrain(p.l.tile, linear_, p.ox, p.oz, p.look), p.l);
+            if (ok) p.l.ground = std::move(ground), p.l.coarse = p.l.ids.back(), p.l.far = true, showGround(p.l, false);
+            p.stage = afterTerrain(p);
+            break;
+        }
         case Pending::Meshes:
             ok = addBuildingPiece(p);
             if (p.next >= p.l.tile.meshes.size()) p.stage = Pending::Solids, p.next = 0;

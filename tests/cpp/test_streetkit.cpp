@@ -128,6 +128,41 @@ static void testTerrainBands() {
     CHECK(streetkit::terrainBandRows(1, 4).size() == 2);   // a tile too small to cut stays whole
 }
 
+// The coarse ground of a far tile: a quarter of the triangles, over the same square, nowhere above the full ground, and
+// the same along an edge in both tiles that share it.
+static void testCoarseTerrain() {
+    auto ground = [](int c, int r) { return std::sin(static_cast<float>(c) * 1.3f) * 3 + std::cos(static_cast<float>(r) * 0.9f + static_cast<float>(c)) * 2; };
+    auto tile = [&](int c0) {
+        streetkit::Tile t;
+        t.samples = 11;
+        t.cell = 2;
+        for (int r = -1; r <= 11; ++r)
+            for (int c = -1; c <= 11; ++c) t.heights.push_back(ground(c0 + c, r));
+        t.colors.assign(11 * 11 * 3, 51);
+        return t;
+    };
+    float linear[256];
+    for (int i = 0; i < 256; ++i) linear[i] = static_cast<float>(i) / 255.0f;
+    const streetkit::Tile west = tile(0), east = tile(10);
+    const auto d = streetkit::buildCoarseTerrain(west, linear, 5, 9), next = streetkit::buildCoarseTerrain(east, linear, 25, 9);
+    CHECK(d.pos.size() == 6 * 6 * 3 && d.nrm.size() == d.pos.size() && d.col.size() == d.pos.size());
+    CHECK(d.idx.size() == 5 * 5 * 6);
+    for (uint32_t i : d.idx) CHECK(i < 36);
+    CHECK(d.pos[0] == 5 && d.pos[2] == 9 && d.pos[35 * 3] == 25 && d.pos[35 * 3 + 2] == 29);
+    for (float c : d.col) CHECK(std::fabs(c - 0.2f) < 1e-5f);
+    auto height = [&](size_t c, size_t r) { return d.pos[(r * 6 + c) * 3 + 1]; };
+    for (int r = 0; r < 11; ++r)
+        for (int c = 0; c < 11; ++c) {
+            const size_t c0 = static_cast<size_t>(c / 2), r0 = static_cast<size_t>(r / 2), c1 = static_cast<size_t>((c + 1) / 2), r1 = static_cast<size_t>((r + 1) / 2);
+            const float highest = std::max({height(c0, r0), height(c1, r0), height(c0, r1), height(c1, r1)});
+            CHECK(highest <= west.height(c, r));
+        }
+    for (size_t r = 0; r < 6; ++r) CHECK(height(5, r) == next.pos[r * 6 * 3 + 1]);
+    streetkit::Tile odd;
+    odd.samples = 10;
+    CHECK(streetkit::coarseTerrainFits(west) && !streetkit::coarseTerrainFits(odd));
+}
+
 // A building mesh cut into pieces holds the same triangles, each with its own vertices.
 static void testMeshChunks() {
     streetkit::TileMesh m;
@@ -736,6 +771,7 @@ int main(int argc, char** argv) {
     testOverview();
     testPacing();
     testTerrainBands();
+    testCoarseTerrain();
     testMeshChunks();
     testMeshBudget();
     testStreaming();
