@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from streetkit.core import tropical_buildings, tropical_bungalows as bungalows
+from streetkit.core import tropical_buildings, tropical_bungalows as bungalows, tropical_garden as garden
 from streetkit.core.buildings import GLASS, plan_building
 from streetkit.core.mesh import Mesh
 
@@ -103,6 +103,19 @@ def test_a_shrub_and_a_planter_stay_low_and_by_their_place():
     for kind in ("shrub", "planter"):
         _, at, _, _ = drawn(box(1, 1), {"building": kind})
         assert 0.5 < at[:, 1].max() < 1.6 and np.abs(at[:, 0] - 0.5).max() < 1.1
+
+
+def test_lanterns_hang_beside_the_doors_and_chairs_stand_on_the_upper_lanai():
+    _, at, _, rgb = drawn(box(13, 18), HOUSE)
+    globe, wicker = (rgb == garden.GLOBE).all(axis=1), (rgb == garden.WICKER).all(axis=1)
+    assert globe.sum() == 4 * 4                                             # two doors on each storey, four corners a lantern
+    assert wicker.any() and at[wicker][:, 1].min() > bungalows.FLOOR_M and at[wicker][:, 1].max() < bungalows.FLOOR_M + 1.2
+
+
+def test_a_path_light_is_low_and_has_a_globe():
+    _, at, _, rgb = drawn(box(0.3, 0.3), {"building": "pathlight"})
+    globe = (rgb == garden.GLOBE).all(axis=1)
+    assert globe.any() and at[:, 1].max() < 1.0
 
 
 def test_a_shrub_is_leaves_in_more_than_one_colour():

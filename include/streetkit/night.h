@@ -153,13 +153,13 @@ struct GlowMesh {
 // The warm disc of ground around a lamp at world x, z. height(x, z) is the ground. It is a texture on a patch of mesh,
 // so that every lamp on the map has one for one draw a tile, where real lights are few.
 template <typename Height>
-inline void addPool(GlowMesh& out, float x, float z, Height&& height) {
+inline void addPool(GlowMesh& out, float x, float z, Height&& height, float radius = kPoolRadius) {
     const float up[3] = {0, 1, 0}, warm[3] = {1.0f, 0.68f, 0.34f};
     const uint32_t first = static_cast<uint32_t>(out.vertices()), n = kPoolGrid;
     for (int row = 0; row < kPoolGrid; ++row) {
         for (int col = 0; col < kPoolGrid; ++col) {
             const float u = static_cast<float>(col) / (kPoolGrid - 1), v = static_cast<float>(row) / (kPoolGrid - 1);
-            const float px = x + (u * 2 - 1) * kPoolRadius, pz = z + (v * 2 - 1) * kPoolRadius;
+            const float px = x + (u * 2 - 1) * radius, pz = z + (v * 2 - 1) * radius;
             out.vertex(px, height(px, pz) + kPoolLift, pz, up, warm, u, v);
         }
     }

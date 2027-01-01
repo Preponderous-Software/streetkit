@@ -11,6 +11,7 @@
 #include "places.h"
 #include "plain_text.h"
 #include "night.h"
+#include "night_glass.h"
 #include "streaming.h"
 #include "mesh_budget.h"
 #include "terrain_mesh.h"
@@ -511,6 +512,29 @@ static void testNight() {
     CHECK(streetkit::litWindows(crowded, 0, 0).indices.size() / 6 <= streetkit::kMostWindows);
     CHECK(streetkit::windowStageLevel(0, 0) == 0 && streetkit::windowStageLevel(0, 1) == 1 && streetkit::windowStageLevel(streetkit::kWindowStages - 1, 1) == 1);
     CHECK(streetkit::windowStageLevel(streetkit::kWindowStages - 1, 0.3f) < streetkit::windowStageLevel(0, 0.3f));
+
+    // Real panes: a room lights whole, always the same rooms, and a globe always, with a pool under it.
+    streetkit::TileMesh glazed;
+    const auto pane = [&](float x, float y, float wide, const uint8_t rgb[3]) {
+        const uint32_t v = static_cast<uint32_t>(glazed.positions.size() / 3);
+        glazed.positions.insert(glazed.positions.end(), {x, y, 0, x + wide, y, 0, x + wide, y + 1.5f, 0, x, y + 1.5f, 0});
+        for (int i = 0; i < 4; ++i) glazed.normals.insert(glazed.normals.end(), {0, 0, 127, 0}), glazed.colors.insert(glazed.colors.end(), {rgb[0], rgb[1], rgb[2], 0});
+        glazed.indices.insert(glazed.indices.end(), {v, v + 1, v + 2, v, v + 2, v + 3});
+    };
+    const uint8_t plaster[3] = {200, 190, 170};
+    for (int i = 0; i < 300; ++i) pane(static_cast<float>(i) * 8, 1, 1.2f, streetkit::kGlassSrgb[i % 2]), pane(static_cast<float>(i) * 8 + 4, 1, 1.2f, plaster);
+    const streetkit::GlowMesh rooms = streetkit::litGlass(glazed, 0, 0);
+    CHECK(rooms.indices.size() / 6 > 300 * streetkit::kLitRooms / 100 * 2 / 3 && rooms.indices.size() / 6 < 300 * streetkit::kLitRooms / 100 * 3 / 2);
+    CHECK(rooms.positions == streetkit::litGlass(glazed, 0, 0).positions && std::fabs(rooms.positions[2] - streetkit::kGlassLift) < 0.001f);
+    glazed = {};
+    pane(0, 1, 3.7f * 40, streetkit::kGlassSrgb[1]);   // one band of glass along a tower is many rooms
+    const size_t band = streetkit::litGlass(glazed, 0, 0).indices.size() / 6;
+    CHECK(band > 8 && band < 32);
+    glazed = {};
+    pane(0, 1, 0.1f, streetkit::kGlobeSrgb), pane(0.1f, 1, 0.1f, streetkit::kGlobeSrgb), pane(30, 1, 0.1f, streetkit::kGlobeSrgb), pane(60, 9, 0.1f, streetkit::kGlobeSrgb);
+    streetkit::GlowMesh pools;
+    streetkit::addGlobePools(pools, glazed, 0, 0, [](float, float) { return 0.0f; });
+    CHECK(streetkit::litGlass(glazed, 0, 0).indices.size() / 6 == 4 && pools.vertices() == static_cast<size_t>(2 * streetkit::kPoolGrid * streetkit::kPoolGrid));
 
     // Real lights: within budget, and handed on by fading, never by snapping.
     streetkit::LightSlots slots;

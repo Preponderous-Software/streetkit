@@ -18,6 +18,7 @@
 #include "holiday_lights.h"
 #include "mesh_budget.h"
 #include "night.h"
+#include "night_glass.h"
 #include "night_textures.h"
 #include "broad_trees.h"
 #include "palms.h"
@@ -365,6 +366,9 @@ private:
             const float x = static_cast<float>(lamp.east - east(0)), z = static_cast<float>(north(0) - lamp.north);
             if (keyAt(x, z) == k && !solids_.inside(x, z)) addPool(pools, x, z, ground);
         }
+        if (config_.litGlass)   // the garden lamps among the buildings
+            for (const TileMesh& m : l.tile.meshes)
+                if (m.kind == 0) addGlobePools(pools, m, ox, oz, ground);
         if (holiday_.on && holiday_.bigTree) {   // the big tree's own pool of light
             const float x = static_cast<float>(holiday_.treeEast - east(0)), z = static_cast<float>(north(0) - holiday_.treeNorth);
             if (keyAt(x, z) == k) addPool(pools, x, z, ground);
@@ -553,7 +557,7 @@ private:
             while (p.next < p.l.tile.meshes.size() && p.l.tile.meshes[p.next].kind != 0) ++p.next;   // the next building
             if (p.next < p.l.tile.meshes.size()) {
                 const TileMesh& m = p.l.tile.meshes[p.next++];
-                ok = addGlow(litWindows(m, p.ox, p.oz), textures_.windows, p.l);
+                ok = addGlow(config_.litGlass ? litGlass(m, p.ox, p.oz) : litWindows(m, p.ox, p.oz), textures_.windows, p.l);
             }
             if (p.next >= p.l.tile.meshes.size()) p.stage = Pending::Pools;
             break;

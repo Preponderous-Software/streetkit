@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import tropical_garden as garden
 from .buildings import GLASS, Builder, Look, footprint_rects, inset_ring, parse_length, signed_area, unrotate
 
 OVERHANG_M = 0.8
@@ -51,6 +52,7 @@ SCREEN_M, SLAT_M = 3.4, 0.2   # the slatted screen before the stair
 SIGN_M, SIGN = 0.55, (214, 200, 180)
 DOOR = (44, 50, 50)
 DOOR_W, DOOR_H = 0.95, 2.05
+LANTERN_M, LANTERN_UP = 0.14, 1.75     # the light beside a door, and how high it hangs
 
 
 @dataclass
@@ -243,6 +245,8 @@ def _door(b: Builder, a, c, at: float, y: float, high: float = DOOR_H) -> None:
     along = (c - a) / np.linalg.norm(c - a)
     mid, half = (a + c) / 2 + along * at, along * DOOR_W / 2
     b.wall(mid - half, mid + half, y, y + high, DOOR, push=0.03)
+    lantern, wide = mid - half - along * 0.25, along * LANTERN_M / 2
+    b.wall(lantern - wide, lantern + wide, y + LANTERN_UP, y + LANTERN_UP + 0.24, garden.GLOBE, push=0.1)
 
 
 def _rooms(b: Builder, a, c, y: float, door: float, windows: tuple, wide: float) -> None:
@@ -255,6 +259,15 @@ def _rooms(b: Builder, a, c, y: float, door: float, windows: tuple, wide: float)
             if at + wide / 2 < reach:
                 mid = (a + c) / 2 + along * side * at
                 openings(b, mid - along * (wide / 2 + 0.4), mid + along * (wide / 2 + 0.4), y + 0.85, y + 2.05, wide, 9.0)
+
+
+def _seats(b: Builder, a, c, y: float) -> None:
+    """Chairs on a lanai, under the windows of its two rooms; none where the lanai is too short."""
+    along = (c - a) / np.linalg.norm(c - a)
+    out, at = np.array([along[1], -along[0]]), SCREEN_M / 2 + 1.95
+    if np.linalg.norm(c - a) / 2 > at + 0.85:
+        for side in (-1, 1):
+            garden.sitting(b, (a + c) / 2 + along * (side * at) + out * 0.5, along, out, y)
 
 
 def _posts(b: Builder, p, q, y0: float, y1: float) -> None:
@@ -274,6 +287,7 @@ def _upstairs(b: Builder, plan, look: Look, roof, upper, top: float) -> None:
         b.wall(a, c, y - 0.3, y + 0.02, TIMBER, push=0.04)
         if i == 0:
             _rooms(b, a, c, y, SCREEN_M / 2 + 0.6, (SCREEN_M / 2 + 2.0,), 1.2)
+            _seats(b, a, c, y)
         elif i == 2:
             openings(b, a, c, y + 0.75, y + 2.0, 1.9, 2.15)
         else:
