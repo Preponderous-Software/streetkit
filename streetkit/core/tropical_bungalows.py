@@ -3,8 +3,11 @@
 A `building=bungalow` is drawn from its tags, which say what a survey measured, not from the lidar again:
 
     roof:shape=hipped     a house under a hipped roof. `direction` is the compass bearing its lanai end faces: there the
-                          walls stand back behind posts, with a stair up to a railed lanai on a second storey.
+                          walls stand back behind posts, with a railed lanai on a second storey and a stair behind a
+                          screen of slats with a blank sign on it. At the other end the second storey has a row of wide
+                          windows, over a terrace with sliding doors.
     roof:shape=skillion   a low wing leaning on a house. Its roof falls towards `roof:direction` and to both ends.
+                          With a `direction`, the end that faces that way has the door, and the other end sliding doors.
     roof:shape=flat       a covered lanai along a house, open on posts towards `roof:direction`, with sliding doors behind.
                           With `lanai=walled` a dining terrace: a low timber wall between the posts, and tall glass behind.
 
@@ -18,7 +21,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .buildings import GLASS, Builder, Look, footprint_rects, inset_ring, parse_length, rect_roof, signed_area
+from .buildings import GLASS, Builder, Look, footprint_rects, inset_ring, parse_length, signed_area, unrotate
 
 OVERHANG_M = 0.8
 FASCIA_M = 0.28               # the board along the eave
@@ -40,6 +43,13 @@ END_M, BAY_W = 30.0, 3.7      # a wall shorter than this is a tower's end, with 
 ROUND_PARTS = 5
 RAILING = (74, 68, 64)
 QUAD = [(0, 1, 2), (0, 2, 3)]
+SIDE_M = 1.9                  # how far a house's roof stands out at its long sides
+UNDER_M = 2.2                 # how far the ground floor stands back at its back, under the second storey
+BOARD_M, COURSE_M = 0.42, 0.9
+FRONT_M = 0.9                 # how far inside the roof's edge the front posts stand
+SCREEN_M, SLAT_M = 3.4, 0.2   # the slatted screen before the stair
+SIGN_M, SIGN = 0.55, (214, 200, 180)
+DOOR = (44, 50, 50)
 
 
 @dataclass
@@ -48,6 +58,7 @@ class Bungalow:
     rise: float
     faces: tuple | None       # unit east, north
     walled: bool = False
+    front: tuple | None = None  # of a wing: where the front of its house looks
 
 
 def bearing(value: str | None):
@@ -71,7 +82,8 @@ def settle(plan, tags: dict) -> bool:
         return False
     if shape != "hipped" and (faces is None or not square):
         return False
-    plan.special = Bungalow(shape, rise, faces if square else None, tags.get("lanai") == "walled")
+    plan.special = Bungalow(shape, rise, faces if square else None, tags.get("lanai") == "walled",
+                            bearing(tags.get("direction")) if shape == "skillion" else None)
     plan.source, plan.style, plan.rects, plan.steps, plan.towers = "tags", "hip" if shape == "hipped" else shape, rects, [], []
     plan.eave = height - rise
     plan.pitch = rise / (max(min(x1 - x0, y1 - y0) for x0, y0, x1, y1 in rects) / 2)
@@ -163,50 +175,113 @@ def draw(mesh, plan, look: Look) -> None:
     {"hipped": _house, "skillion": _wing, "flat": _covered}[plan.special.shape](b, plan, look)
 
 
+def boards(b: Builder, a, c, y0: float, y1: float, look: Look) -> None:
+    """The shadow lines between the boards of a wall."""
+    dark = tuple(int(v * 0.78) for v in look.wall)
+    for k in range(1, int((y1 - y0) / BOARD_M)):
+        b.wall(a, c, y0 + k * BOARD_M, y0 + k * BOARD_M + 0.03, dark, push=0.015)
+
+
+def shingled(b: Builder, rect, angle, eave: float, pitch: float, look: Look) -> None:
+    """A hipped roof over a rectangle in courses of shingles, each a shade lighter or darker than the next."""
+    x0, y0, x1, y1 = rect
+    half = min(x1 - x0, y1 - y0) / 2
+    rows = max(2, int(half / COURSE_M))
+    for k in range(rows):
+        i, j = half * k / rows, half * (k + 1) / rows
+        low = unrotate(np.array([(x0 + i, y0 + i), (x1 - i, y0 + i), (x1 - i, y1 - i), (x0 + i, y1 - i)]), angle)
+        high = unrotate(np.array([(x0 + j, y0 + j), (x1 - j, y0 + j), (x1 - j, y1 - j), (x0 + j, y1 - j)]), angle)
+        shade = tuple(min(255, int(v * (1.0 + 0.07 * ((k * 7) % 3 - 1)))) for v in look.roof)
+        for s in range(4):
+            t = (s + 1) % 4
+            out = np.array([low[t][1] - low[s][1], low[s][0] - low[t][0]])
+            out = out / max(np.linalg.norm(out), 1e-9)
+            b.face([b.p(low[s], eave + pitch * i), b.p(low[t], eave + pitch * i), b.p(high[t], eave + pitch * j), b.p(high[s], eave + pitch * j)],
+                   QUAD if np.linalg.norm(high[t] - high[s]) > 1e-6 else [(0, 1, 2)], shade, (out[0], 1.0, -out[1]))
+
+
 def _house(b: Builder, plan, look: Look) -> None:
     g, eave = plan.ground, plan.ground + plan.eave
     upstairs = plan.eave > FLOOR_M + 2.0
     lanai = plan.special.faces is not None
-    if lanai:
-        roof = _turned(plan.ring, plan.special.faces)
-        walls = _moved(roof, OVERHANG_M + LANAI_M, OVERHANG_M, OVERHANG_M)
-    else:
-        walls = inset_ring(plan.ring, OVERHANG_M)
-        walls = plan.ring if walls is None else walls
-    b.walls(walls, plan.base, eave - FASCIA_M, look.wall)
     _eave(b, plan.ring, eave)
     for rect in plan.rects:
-        rect_roof(b, rect, plan.angle, np.zeros(2), eave, plan.pitch, "hip", look)
-    n = len(walls)
-    for i in range(n):
-        a, c = walls[i], walls[(i + 1) % n]
-        front = lanai and i == 0
-        for y in ([g, g + FLOOR_M] if upstairs else [g]):
-            if front:
-                openings(b, a, c, y + 0.05, y + 2.1, 2.2, 5.0)
-            else:
-                openings(b, a, c, y + 0.85, y + 2.05, 1.3, 3.3)
+        shingled(b, rect, plan.angle, eave, plan.pitch, look)
     if not lanai:
+        walls = inset_ring(plan.ring, OVERHANG_M)
+        walls = plan.ring if walls is None else walls
+        b.walls(walls, plan.base, eave - FASCIA_M, look.wall)
+        for a, c in zip(walls, np.roll(walls, -1, axis=0)):
+            boards(b, a, c, g, eave - FASCIA_M, look)
+            for y in ([g, g + FLOOR_M] if upstairs else [g]):
+                openings(b, a, c, y + 0.85, y + 2.05, 1.3, 3.3)
         return
-    edge = _moved(roof, 0.45, 0.45)
-    p, q = edge[0], edge[1]
-    wp, wq = walls[0], walls[1]
-    ends = [(wp + (p - wp) * 1.0), (wq + (q - wq) * 1.0)]
+    roof = _turned(plan.ring, plan.special.faces)
+    front = OVERHANG_M + LANAI_M
+    upper = _moved(roof, front, SIDE_M, OVERHANG_M)
+    lower = _moved(roof, front, SIDE_M, OVERHANG_M + (UNDER_M if upstairs else 0.0))
+    b.walls(lower, plan.base, g + FLOOR_M if upstairs else eave - FASCIA_M, look.wall)
+    for i in range(4):
+        a, c = lower[i], lower[(i + 1) % 4]
+        boards(b, a, c, g, g + FLOOR_M - 0.3, look)
+        if i == 2:
+            openings(b, a, c, g + 0.05, g + 2.1, 2.3, 4.3)
+        elif i == 0:
+            openings(b, a, c, g + 0.9, g + 2.1, 0.75, 1.6)
+        else:
+            openings(b, a, c, g + 0.85, g + 2.05, 1.3, 3.3)
+    if upstairs:
+        _upstairs(b, plan, look, roof, upper, eave - FASCIA_M)
+    else:
+        edge = _moved(roof, FRONT_M, SIDE_M)
+        _posts(b, edge[0], edge[1], plan.base, eave - FASCIA_M)
+
+
+def _posts(b: Builder, p, q, y0: float, y1: float) -> None:
     posts = max(1, round(float(np.linalg.norm(q - p)) / POSTS_APART_M))
     for k in range(posts + 1):
-        _post(b, p + (q - p) * (k / posts), plan.base, eave - FASCIA_M)
-    if upstairs:
-        y = g + FLOOR_M
-        side_p, side_q = _moved(roof, OVERHANG_M + LANAI_M, 0.45)[:2]
-        _slab(b, np.array([ends[0], ends[1], side_q, side_p]), y - 0.3, y, PANEL, TIMBER)
-        crossed_rail(b, p, q, y)
-        crossed_rail(b, side_p, p, y)
-        crossed_rail(b, q, side_q, y)
-        along = (wq - wp) / np.linalg.norm(wq - wp)                         # the stair, against the wall under the lanai
-        out = np.array([along[1], -along[0]])
-        foot, head = wp + along * 0.6 + out * 0.15, wp + along * 5.0 + out * 0.15
-        ramp = [b.p(foot, g), b.p(head, y - 0.3), b.p(head + out * 1.1, y - 0.3), b.p(foot + out * 1.1, g)]
-        _both(b, ramp, TIMBER, (0.0, 1.0, 0.0))
+        _post(b, p + (q - p) * (k / posts), y0, y1)
+
+
+def _upstairs(b: Builder, plan, look: Look, roof, upper, top: float) -> None:
+    """The second storey: a railed lanai with a stair at its front, and at the back a row of wide windows over a sheltered terrace."""
+    g, y = plan.ground, plan.ground + FLOOR_M
+    b.walls(upper, y, top, look.wall)
+    b.flat(upper, y - 0.3, SOFFIT, down=True)
+    for i in range(4):
+        a, c = upper[i], upper[(i + 1) % 4]
+        boards(b, a, c, y, top, look)
+        b.wall(a, c, y - 0.3, y + 0.02, TIMBER, push=0.04)
+        if i == 0:
+            openings(b, a, c, y + 0.05, y + 2.05, 0.95, 4.3)
+        elif i == 2:
+            openings(b, a, c, y + 0.75, y + 2.0, 1.9, 2.15)
+        else:
+            openings(b, a, c, y + 0.85, y + 2.05, 1.3, 3.3)
+    back = _moved(roof, 0.0, SIDE_M + 0.1, OVERHANG_M + 0.1)
+    _posts(b, back[2], back[3], plan.base, y - 0.3)
+    p, q = _moved(roof, FRONT_M, SIDE_M)[:2]
+    wp, wq = upper[0], upper[1]
+    _slab(b, np.array([p, q, wq, wp]), y - 0.3, y, PANEL, TIMBER)
+    along = (q - p) / np.linalg.norm(q - p)
+    out = np.array([along[1], -along[0]])
+    mid = (p + q) / 2
+    left, right = mid - along * SCREEN_M / 2, mid + along * SCREEN_M / 2
+    for a, c in ((wp, p), (p, left), (right, q), (q, wq)):
+        crossed_rail(b, a, c, y)
+    for at in (p, left, right, q):
+        _post(b, at, plan.base, top)
+    slats = int(SCREEN_M / SLAT_M)                                           # the screen of slats in the middle, from the ground to the eave
+    for k in range(1, slats):
+        a = left + along * (SCREEN_M * k / slats - 0.045)
+        _both(b, [b.p(a, g), b.p(a + along * 0.09, g), b.p(a + along * 0.09, top), b.p(a, top)], TIMBER, (out[0], 0.0, -out[1]))
+    half = along * SIGN_M / 2
+    b.wall(mid - half, mid + half, y - 0.35, y - 0.35 + SIGN_M, SIGN, push=0.08)
+    steps, run = 12, (SCREEN_M - 0.5) / 12                                   # and the stair behind it
+    foot, rise = (wp + wq) / 2 - along * (SCREEN_M / 2 - 0.25) + out * 0.15, FLOOR_M - 0.3
+    for k in range(steps):
+        a, h = foot + along * (run * k), g + rise * (k + 1) / steps
+        _slab(b, np.array([a, a + out * 1.1, a + out * 1.1 + along * run * 1.2, a + along * run * 1.2])[::-1], h - 0.05, h, TIMBER, TIMBER)
 
 
 def _wing(b: Builder, plan, look: Look) -> None:
@@ -222,10 +297,20 @@ def _wing(b: Builder, plan, look: Look) -> None:
     _eave(b, roof, eave)
     walls = _moved(roof, OVERHANG_M, OVERHANG_M)
     b.walls(walls, plan.base, eave - FASCIA_M, look.wall)
+    for i in (0, 1, 3):
+        boards(b, walls[i], walls[(i + 1) % 4], g, eave - FASCIA_M, look)
     head = min(2.05, plan.eave - FASCIA_M - 0.05)
     openings(b, walls[0], walls[1], g + 0.7, g + head, 1.3, 3.4)
-    for i in (1, 3):
-        openings(b, walls[i], walls[(i + 1) % 4], g + 0.7, g + head, 1.3, 9.0)
+    for i, looks in ((1, along), (3, -along)):
+        a, c = walls[i], walls[(i + 1) % 4]
+        facing = 0.0 if plan.special.front is None else float(np.dot(looks, plan.special.front))
+        if facing > 0.5:
+            mid, half = (a + c) / 2, (c - a) / np.linalg.norm(c - a) * 0.5
+            b.wall(mid - half, mid + half, g, g + head, DOOR, push=0.03)
+        elif facing < -0.5:
+            openings(b, a, c, g + 0.05, g + head, 2.3, 9.0)
+        else:
+            openings(b, a, c, g + 0.7, g + head, 1.3, 9.0)
 
 
 def _covered(b: Builder, plan, look: Look) -> None:

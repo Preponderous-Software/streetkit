@@ -95,10 +95,11 @@ build reads beside the sample (a way with the same id takes the place of the map
 
 | Tags | What it draws |
 |---|---|
-| `building=bungalow`, `roof:shape=hipped`, `height`, `roof:height`, `direction` | a house under an overhanging hipped roof, with posts, a stair and a railed upper lanai at the end that faces `direction` |
-| `building=bungalow`, `roof:shape=skillion`, `roof:direction` | a low wing leaning on a house |
+| `building=bungalow`, `roof:shape=hipped`, `height`, `roof:height`, `direction` | a house under an overhanging hipped roof, with a railed upper lanai on posts at the end that faces `direction`, a stair behind a screen of slats there, and a row of wide windows over a terrace at the other end |
+| `building=bungalow`, `roof:shape=skillion`, `roof:direction` | a low wing leaning on a house; with `direction`, its door is at the end that faces that way and sliding doors at the other |
 | `building=bungalow`, `roof:shape=flat`, `roof:direction` | a covered lanai on posts; with `lanai=walled`, a dining terrace behind a low timber wall |
 | `building=*`, `lanai=round` | a tower with half-round balconies |
-| `building=hedge`, `parasol`, `lamp`, `lounger`, `cabana` | what stands about a pool |
+| `building=hedge`, `parasol`, `lamp`, `lounger`, `cabana`, `table`, `planter` | what stands about a pool |
+| `building=bed`, `shrub`, `paving` | a garden: a bed of dark mulch with an edging, a bush or a ti plant, a paved terrace |
 
 The outline of a bungalow is its roof's. `lanai` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
