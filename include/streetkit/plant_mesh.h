@@ -39,6 +39,24 @@ inline bool plantMeshesSupported() {
 #endif
 }
 
+// Where the plants around the viewer were last chosen, and when they have to be chosen again.
+class PlantWindow {
+public:
+    static constexpr float kStep = 4.0f;   // metres the viewer moves before that
+    void invalidate() { stale_ = true; }   // a tile came or went
+    bool due(float x, float z, float reach) const {
+        return stale_ || std::hypot(x - x_, z - z_) > kStep || std::fabs(reach - reach_) > 0.1f * reach_;
+    }
+    void chosen(float x, float z, float reach) {
+        x_ = x, z_ = z, reach_ = reach;
+        stale_ = false;
+    }
+
+private:
+    bool stale_ = true;
+    float x_ = 0, z_ = 0, reach_ = 0;
+};
+
 #if STRATA_ABI_MINOR >= 22
 // One more copy: where the mesh's x, y and z go, and its foot.
 inline void putPlant(std::vector<StrataMeshInstance>& out, const std::array<float, 3>& x, const std::array<float, 3>& y, const std::array<float, 3>& z,
