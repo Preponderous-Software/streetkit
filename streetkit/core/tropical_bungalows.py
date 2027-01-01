@@ -50,6 +50,7 @@ FRONT_M = 0.9                 # how far inside the roof's edge the front posts s
 SCREEN_M, SLAT_M = 3.4, 0.2   # the slatted screen before the stair
 SIGN_M, SIGN = 0.55, (214, 200, 180)
 DOOR = (44, 50, 50)
+DOOR_W, DOOR_H = 0.95, 2.05
 
 
 @dataclass
@@ -226,8 +227,8 @@ def _house(b: Builder, plan, look: Look) -> None:
         boards(b, a, c, g, g + FLOOR_M - 0.3, look)
         if i == 2:
             openings(b, a, c, g + 0.05, g + 2.1, 2.3, 4.3)
-        elif i == 0:
-            openings(b, a, c, g + 0.9, g + 2.1, 0.75, 1.6)
+        elif i == 0:                                                         # two rooms, each with a door beside the screen and windows
+            _rooms(b, a, c, g, SCREEN_M / 2 + 0.6, (SCREEN_M / 2 + 1.5, SCREEN_M / 2 + 2.4), 0.6)
         else:
             openings(b, a, c, g + 0.85, g + 2.05, 1.3, 3.3)
     if upstairs:
@@ -235,6 +236,25 @@ def _house(b: Builder, plan, look: Look) -> None:
     else:
         edge = _moved(roof, FRONT_M, SIDE_M)
         _posts(b, edge[0], edge[1], plan.base, eave - FASCIA_M)
+
+
+def _door(b: Builder, a, c, at: float, y: float, high: float = DOOR_H) -> None:
+    """A door in the wall from a to c, `at` metres from the wall's middle."""
+    along = (c - a) / np.linalg.norm(c - a)
+    mid, half = (a + c) / 2 + along * at, along * DOOR_W / 2
+    b.wall(mid - half, mid + half, y, y + high, DOOR, push=0.03)
+
+
+def _rooms(b: Builder, a, c, y: float, door: float, windows: tuple, wide: float) -> None:
+    """The front of two rooms side by side, each the other's mirror image: a door and windows, so far from the wall's middle."""
+    along = (c - a) / np.linalg.norm(c - a)
+    reach = float(np.linalg.norm(c - a)) / 2
+    for side in (-1, 1):
+        _door(b, a, c, side * door, y)
+        for at in windows:
+            if at + wide / 2 < reach:
+                mid = (a + c) / 2 + along * side * at
+                openings(b, mid - along * (wide / 2 + 0.4), mid + along * (wide / 2 + 0.4), y + 0.85, y + 2.05, wide, 9.0)
 
 
 def _posts(b: Builder, p, q, y0: float, y1: float) -> None:
@@ -253,7 +273,7 @@ def _upstairs(b: Builder, plan, look: Look, roof, upper, top: float) -> None:
         boards(b, a, c, y, top, look)
         b.wall(a, c, y - 0.3, y + 0.02, TIMBER, push=0.04)
         if i == 0:
-            openings(b, a, c, y + 0.05, y + 2.05, 0.95, 4.3)
+            _rooms(b, a, c, y, SCREEN_M / 2 + 0.6, (SCREEN_M / 2 + 2.0,), 1.2)
         elif i == 2:
             openings(b, a, c, y + 0.75, y + 2.0, 1.9, 2.15)
         else:
@@ -305,8 +325,7 @@ def _wing(b: Builder, plan, look: Look) -> None:
         a, c = walls[i], walls[(i + 1) % 4]
         facing = 0.0 if plan.special.front is None else float(np.dot(looks, plan.special.front))
         if facing > 0.5:
-            mid, half = (a + c) / 2, (c - a) / np.linalg.norm(c - a) * 0.5
-            b.wall(mid - half, mid + half, g, g + head, DOOR, push=0.03)
+            _door(b, a, c, 0.0, g, head)
         elif facing < -0.5:
             openings(b, a, c, g + 0.05, g + head, 2.3, 9.0)
         else:
