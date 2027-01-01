@@ -105,6 +105,11 @@ def test_a_shrub_and_a_planter_stay_low_and_by_their_place():
         assert 0.5 < at[:, 1].max() < 1.6 and np.abs(at[:, 0] - 0.5).max() < 1.1
 
 
+def test_a_shrub_is_leaves_in_more_than_one_colour():
+    _, at, _, rgb = drawn(box(1, 1), {"building": "shrub"})
+    assert len(np.unique(rgb, axis=0)) >= 2 and len(at) > 40
+
+
 def test_the_back_of_a_house_has_wide_windows_over_a_sheltered_terrace():
     _, at, normal, rgb = drawn(box(13, 18), HOUSE)                         # its lanai faces south, so its back is to the north
     glass = (rgb == GLASS).all(axis=1) & (normal[:, 2] < -0.9)

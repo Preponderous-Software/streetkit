@@ -25,11 +25,11 @@ REEF_FROM, REEF_FULL, REEF_TO, REEF_END = 50.0, 130.0, 330.0, 560.0   # metres f
 ROCK_REEF_M = 110.0           # round a rocky shore the water is dark with rock out to here
 EDGE_FADE_M = 350.0           # the shallows narrow to nothing over this much of the area's edge, to meet the open sea
 SAND, SAND_PALE = (208, 188, 152), (218, 202, 172)
-WET_SAND = (162, 138, 106)
+WET_SAND = (170, 147, 113)
 FOAM = (236, 244, 238)
 SHORE_SAND_M = 14.0           # an unmapped shore is sand this far from the water, give or take
 SAND_TOP = 3.4                # and no higher than this many metres above the sea
-WET_TOP = 0.9                 # metres above SEA_LEVEL that the waves keep wet
+WET_TOP = 1.2                 # metres above SEA_LEVEL that the sand is dry from, give or take; damp below, wettest at the water
 WASH_M = 0.2                  # the water thins out over this height each side of SEA_LEVEL
 LAVA, LAVA_WARM = (52, 46, 44), (88, 70, 60)
 LAVA_REACH_M = 60.0           # rock this near the sea is lava
@@ -191,8 +191,8 @@ def sand_colour(east: np.ndarray, north: np.ndarray, above_sea: np.ndarray) -> n
     """Golden sand, paler where it is dry and dark where the waves have just been."""
     pale = mottle(east, north, 15.0)
     colour = mix(np.broadcast_to(np.array(SAND, np.float32), east.shape + (3,)), SAND_PALE, pale)
-    wet_to = SEA_LEVEL + WET_TOP * (0.7 + 0.6 * value_noise(east, north, 13.0))
-    return mix(colour, WET_SAND, 1.0 - step(above_sea, wet_to - 0.35, wet_to))
+    dry_from = SEA_LEVEL + WET_TOP * (0.75 + 0.5 * mottle(east + 70.0, north, 26.0))
+    return mix(colour, WET_SAND, 1.0 - step(above_sea, SEA_LEVEL + 0.25, dry_from))
 
 
 def lava_colour(east: np.ndarray, north: np.ndarray, above_sea: np.ndarray) -> np.ndarray:
