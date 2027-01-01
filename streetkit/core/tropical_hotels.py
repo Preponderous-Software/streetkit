@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .buildings import GLASS, MAX_PITCH, Builder, Look, inset_ring, parapet, parse_length, rect_roof
+from .lidar import edge_distance
 from .mesh import clean_ring
 
 LANAI_M = 1.5                 # how deep a lanai is
@@ -34,6 +35,7 @@ FIN_M = 0.18
 SAME_WALL = 0.9               # the cosine of the turn up to which two walls are one: about 25 degrees
 LONG_WALL = 0.6               # a wall at least this share of the longest has lanais, and one that runs the same way as the longest
 LONG_M = 5.0                  # and none shorter than this has
+EDGE_M, EDGE_SHARE = 3.0, 0.7    # a "treetop" this near to a hotel's wall and this share of its height or more is its own railing or eave
 ROOMS_ABOVE_M = 5.0           # a block standing this much above the roof has storeys of its own
 RECESS = (74, 82, 88)         # as tropical_buildings.RECESS: an app lights it at night
 RAILING = (142, 150, 150)     # glass and metal, with the shade behind it
@@ -62,6 +64,31 @@ def settle(plan, tags: dict) -> bool:
     elif plan.style == "skeleton":
         plan.pitch *= SLOPES_M[-2]
     return True
+
+
+def with_edges(built, osm, lidar):
+    """`built(east, north)`, true at the edges of these hotels too. A laser goes through railings as it does through leaves, so the lidar has the
+    rim of a tower for a row of palms as high as the tower."""
+    edges = []
+    for f in osm.areas:
+        if f.tags.get("lanai") in ("open", "band") and f.rings:
+            rings = [clean_ring(r) for r in f.rings]
+            inside = lidar.cells_in(rings[0])[2]
+            if len(inside):
+                edges.append((rings, EDGE_SHARE * (parse_length(f.tags.get("height")) or float(np.median(inside)))))
+    if not edges:
+        return built
+
+    def either(east, north):
+        out, height = np.array(built(east, north)), lidar.sample(east, north)[0]
+        for rings, high in edges:
+            (w, s), (e, n) = rings[0].min(axis=0) - EDGE_M, rings[0].max(axis=0) + EDGE_M
+            near = np.flatnonzero((east > w) & (east < e) & (north > s) & (north < n) & (height >= high))
+            for ring in rings:
+                out[near] |= edge_distance(east[near], north[near], ring) < EDGE_M
+        return out
+
+    return either
 
 
 def draw(mesh, plan, look: Look) -> None:

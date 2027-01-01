@@ -1,4 +1,6 @@
 """Hotels whose lanais the map describes: hollows inside the outline, railed or behind solid parapets, and only when asked for."""
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -103,3 +105,15 @@ def test_it_is_as_light_as_the_plain_hotel():
 def test_without_the_tag_a_hotel_is_what_it_was():
     plan = drawn(box(60, 20), {"building": "hotel", "height": "30"})[0]
     assert plan.special is None
+
+
+def test_a_hotels_own_rim_is_not_a_row_of_palms():
+    height = np.zeros((60, 120), np.float32)
+    height[20:40, 20:80] = 30.0
+    lidar = Lidar(Chunk(height, np.zeros_like(height), 1.0, 0.0, 60.0))
+    height[10, 50], height[41, 50], height[41, 60] = 30.0, 29.0, 12.0                   # a tall palm 10 m off, the rim, a low palm by the wall
+    nowhere = lambda e, n: np.zeros(len(e), bool)
+    east, north = np.array([50.5, 50.5, 60.5]), 60.0 - np.array([10.5, 41.5, 41.5])
+    osm = lambda tags: SimpleNamespace(areas=[SimpleNamespace(tags=tags, rings=[box(60, 20) + [20, 20]])])
+    assert hotels.with_edges(nowhere, osm(TOWER), lidar)(east, north).tolist() == [False, True, False]
+    assert hotels.with_edges(nowhere, osm({"building": "hotel"}), lidar) is nowhere
