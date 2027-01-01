@@ -124,3 +124,12 @@ def test_the_screen_has_a_blank_sign():
     _, at, normal, rgb = drawn(box(13, 18), HOUSE)
     sign = (rgb == bungalows.SIGN).all(axis=1)
     assert sign.any() and np.ptp(at[sign][:, 0]) == pytest.approx(bungalows.SIGN_M) and (normal[sign][:, 2] > 0.9).all()
+
+
+def test_a_house_has_two_rooms_to_a_floor_each_with_its_own_door_at_the_front():
+    _, at, normal, rgb = drawn(box(13, 18), HOUSE)
+    door = (rgb == bungalows.DOOR).all(axis=1)
+    assert (normal[door][:, 2] > 0.9).all()
+    for low in (0.0, bungalows.FLOOR_M):
+        foot = at[door & (np.abs(at[:, 1] - low) < 0.01)][:, 0]
+        assert len(set(np.round(foot, 2))) == 4 and foot.min() + foot.max() == pytest.approx(13, abs=0.01)
