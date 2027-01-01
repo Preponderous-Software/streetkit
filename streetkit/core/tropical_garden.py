@@ -21,7 +21,15 @@ BUSH_LEAVES = 30
 MULCH, EDGING, PAVING = (84, 56, 46), (138, 92, 76), (186, 166, 150)
 WOOD, WICKER, TABLE_LEG = (204, 176, 138), (190, 158, 118), (70, 66, 64)
 HEDGE_M = 1.1
+HEDGE_BODY, HEDGE_LEAF = (86, 120, 56), ((104, 142, 64), (134, 170, 84))
+HEDGE_LEAVES = 14            # of them a metre of each long side
+HEDGE_FLOWER = (214, 74, 96)
 SIDES = 6
+
+
+def chance(*numbers: int) -> float:
+    """A number from 0 up to 1 that is always the same for the same whole numbers."""
+    return zlib.crc32(np.array(numbers, np.int64).tobytes()) / 2 ** 32
 
 
 def _ring(at, r: float, turn: float = 0.0) -> np.ndarray:
@@ -72,9 +80,30 @@ def draw(mesh, plan, kind: str, key: str) -> None:
 
 
 def _hedge(b, plan, at, g, key) -> None:
-    b.walls(plan.ring, plan.base, g + HEDGE_M, LEAVES)
-    b.flat(plan.ring, g + HEDGE_M, LEAVES_TOP)
-
+    """A clipped hedge: a dark body, leaves standing out of its sides and top, and here and there a flower."""
+    top = g + HEDGE_M - 0.08
+    b.walls(plan.ring, plan.base, top, HEDGE_BODY)
+    b.flat(plan.ring, top, HEDGE_BODY)
+    for i, (p, q) in enumerate(zip(plan.ring, np.roll(plan.ring, -1, axis=0))):
+        long = float(np.hypot(*(q - p)))
+        if long < 2.5:                                        # the ends of a piece meet the next one's
+            continue
+        along = (q - p) / long
+        out = np.array([along[1], -along[0]])
+        out = out if np.dot(out, (p + q) / 2 - at) > 0 else -out
+        count = int(long * HEDGE_LEAVES)
+        for k in range(count):
+            a, c, d = (chance(key, i, k, salt) for salt in (1, 2, 3))
+            high = HEDGE_M * 1.3 - 2.2 * c                     # from below the lawn, for a hedge on a slope, to over the top
+            flat = high > HEDGE_M - 0.2
+            wide, tall = along * (0.07 + 0.04 * d), 0.13 + 0.07 * a
+            # A leaf on a side stands off it at the foot and leans back, so that it faces up into the light.
+            spot = p + along * long * (k + a) / count - out * (max(0.0, high - HEDGE_M + 0.2) * 3.0 if flat else -0.1)
+            up = g + min(high, HEDGE_M - 0.07)
+            rise, lean = (0.07, -out * tall) if flat else (tall * 0.8, -out * 0.08)
+            rgb = HEDGE_FLOWER if d > 0.96 else tuple(int(v * (1.15 - 0.3 * c)) for v in HEDGE_LEAF[a < 0.5])
+            corners = [b.p(spot, up), b.p(spot + wide + lean * 0.5, up + rise * 0.5), b.p(spot + lean, up + rise), b.p(spot - wide + lean * 0.5, up + rise * 0.5)]
+            b.face(corners, [(0, 1, 2), (0, 2, 3)], rgb, (0.0, 1.0, 0.0) if flat else (out[0], 0.0, -out[1]))
 
 def _parasol(b, plan, at, g, key) -> None:
     """Furled, as they stand in the trade wind; some are striped."""
