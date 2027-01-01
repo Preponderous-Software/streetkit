@@ -153,13 +153,18 @@ def _table(b, plan, at, g, key) -> None:
     for k in range(4):
         a = plan.angle + k * np.pi / 2
         d = np.array([np.cos(a), np.sin(a)])
-        seat = _square(at + d * 0.72, 0.22, plan.angle)
-        b.walls(seat, g, g + 0.45, WHITE)
-        b.flat(seat, g + 0.45, WICKER)
-        s = np.array([-d[1], d[0]]) * 0.22
-        c = at + d * 0.94
-        for side in (1.0, -1.0):
-            b.face([b.p(c - s, g + 0.45), b.p(c + s, g + 0.45), b.p(c + s, g + 0.85), b.p(c - s, g + 0.85)], [(0, 1, 2), (0, 2, 3)], WICKER, (d[0] * side, 0.0, -d[1] * side))
+        chair(b, at + d * 0.72, d, g)
+
+
+def chair(b: Builder, at, back, y: float) -> None:
+    """A wicker chair in a white frame, standing at height y, with its back towards the unit vector `back`."""
+    seat = _square(at, 0.22, float(np.arctan2(back[1], back[0])))
+    b.walls(seat, y, y + 0.45, WHITE)
+    b.flat(seat, y + 0.45, WICKER)
+    s = np.array([-back[1], back[0]]) * 0.22
+    c = at + back * 0.22
+    for side in (1.0, -1.0):
+        b.face([b.p(c - s, y + 0.45), b.p(c + s, y + 0.45), b.p(c + s, y + 0.85), b.p(c - s, y + 0.85)], [(0, 1, 2), (0, 2, 3)], WICKER, (back[0] * side, 0.0, -back[1] * side))
 
 
 def _planter(b, plan, at, g, key) -> None:
