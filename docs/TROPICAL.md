@@ -87,3 +87,18 @@ without a `Climate` of its own it gets Fort Collins', which has snow.
 
 - Map data © OpenStreetMap contributors, under the [Open Database License](https://www.openstreetmap.org/copyright).
 - Elevation and lidar for the example: USGS 3D Elevation Program.
+
+## Bungalows, round lanais and a pool terrace
+
+OpenStreetMap often has a resort's tower and not the garden around it. An area can add its own map file, `data/raw/osm-<name>.osm`, which the
+build reads beside the sample (a way with the same id takes the place of the mapped one). In it the tropical style draws:
+
+| Tags | What it draws |
+|---|---|
+| `building=bungalow`, `roof:shape=hipped`, `height`, `roof:height`, `direction` | a house under an overhanging hipped roof, with posts, a stair and a railed upper lanai at the end that faces `direction` |
+| `building=bungalow`, `roof:shape=skillion`, `roof:direction` | a low wing leaning on a house |
+| `building=bungalow`, `roof:shape=flat`, `roof:direction` | a covered lanai on posts; with `lanai=walled`, a dining terrace behind a low timber wall |
+| `building=*`, `lanai=round` | a tower with half-round balconies |
+| `building=hedge`, `parasol`, `lamp`, `lounger`, `cabana` | what stands about a pool |
+
+The outline of a bungalow is its roof's. `lanai` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
