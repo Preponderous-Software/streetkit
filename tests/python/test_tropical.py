@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from streetkit.adapters.osm_xml_file import sanitize
 from streetkit.adapters.streetkit_tiles import StreetkitTiles
@@ -197,3 +198,14 @@ def test_the_header_an_app_reads_has_the_tiles_sea():
     text = (Path(__file__).parents[2] / "include/streetkit/tropical.h").read_text()
     assert "kTropicalSeaSrgb[3] = {%d, %d, %d};" % tropical_shore.SEA_FAR in text
     assert f"kTropicalSeaLevel = {tropical_shore.SEA_LEVEL}f;" in text
+
+
+def test_a_slanting_edge_of_an_area_is_a_blend_and_not_steps():
+    east, north = np.meshgrid(np.arange(0.0, 60.0, 2.0), np.arange(60.0, 0.0, -2.0))
+    ring = np.array([[5.0, 5.0], [55.0, 20.0], [55.0, 50.0], [5.0, 50.0]])
+    share = tropical.share_inside(east, north, ring, 2.0)
+    slant = 5.0 + (east - 5.0) * 0.3
+    above = (north - slant) * np.cos(np.arctan(0.3))                       # metres from the slanting edge
+    near = (np.abs(above) < 2.0) & (east > 8.0) & (east < 52.0)
+    assert share[near] == pytest.approx(0.5 + above[near] / 4.0, abs=1e-5)
+    assert share[15, 15] == 1.0 and share[0, 0] == 0.0
