@@ -408,6 +408,7 @@ class Plan:
     source: str = "guess"      # lidar, tags or guess
     error: float = 0.0
     roof: object = None        # a reconstruct.RoofModel fitted to the lidar points; it replaces the style's own roof
+    special: object = None     # a style's own kind of building, which the style draws itself
 
 
 def guess_shape(tags: dict, kind: str, area: float) -> tuple[float, str, float]:

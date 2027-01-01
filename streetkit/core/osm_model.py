@@ -19,7 +19,8 @@ KEPT_TAGS = frozenset({"amenity", "area", "building", "building:levels", "height
                        # how a building looks: its parts, roof and colours, none of which says who is inside
                        "building:part", "building:min_level", "min_height", "building:colour", "building:material",
                        "roof:shape", "roof:height", "roof:levels", "roof:colour", "roof:material", "roof:direction",
-                       "roof:orientation"})
+                       "roof:orientation",
+                       "lanai"})    # ours, in an area's own map file: "round" balconies of a tower, a "walled" terrace
 
 
 @dataclass
