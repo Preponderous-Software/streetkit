@@ -12,7 +12,11 @@ from .buildings import Builder, rotate, unrotate
 LEAVES, LEAVES_TOP = (62, 84, 44), (88, 116, 58)
 YELLOW, STRIPE, WHITE = (244, 176, 36), (250, 226, 170), (236, 234, 226)
 MINT, GLOBE = (168, 206, 198), (240, 240, 232)
-SHRUBS = [(176, 44, 34), (118, 34, 40), (196, 178, 62), (150, 160, 88), (64, 104, 48), (206, 96, 40)]      # ti, croton, dracaena
+# What a garden's shrubs are: the colours of a bush's leaves, one leaf after another, and of a ti's.
+BUSHES = [((196, 176, 66), (92, 128, 50), (206, 126, 52)), ((170, 58, 44), (96, 112, 46), (206, 150, 60)), ((150, 166, 92), (112, 140, 66), (196, 200, 140)),
+          ((74, 116, 50), (92, 136, 58), (60, 100, 46)), ((84, 124, 54), (206, 70, 96), (70, 110, 48))]      # croton, dracaena, hibiscus
+TIS = [(150, 42, 48), (112, 36, 52), (106, 134, 56), (172, 66, 58)]
+BUSH_LEAVES = 30
 MULCH, EDGING, PAVING = (84, 56, 46), (138, 92, 76), (186, 166, 150)
 WOOD, WICKER, TABLE_LEG = (204, 176, 138), (190, 158, 118), (70, 66, 64)
 HEDGE_M = 1.1
@@ -33,15 +37,33 @@ def _cone(b: Builder, low, y0: float, high, y1: float, rgb, other=None) -> None:
                other if other and i % 2 else rgb, (out[0], 0.0, -out[1]))
 
 
-def _leaves(b: Builder, at, y: float, reach: float, rise: float, rgb, n: int = 7, wide: float = 0.16) -> None:
-    """Long leaves out of one point, arching."""
+def _leaves(b: Builder, at, y: float, reach: float, rise: float, rgb, n: int = 7, wide: float = 0.16, turn: float = 0.0, hang: float = 0.45) -> None:
+    """Long leaves out of one point, arching; the tips hang by `hang` of the rise."""
     for k in range(n):
-        a = k * 2 * np.pi / n
+        a = k * 2 * np.pi / n + turn
         d, s = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)]) * wide
         mid, tip = at + d * reach * 0.55, at + d * reach
         for up in (1.0, -1.0):
             b.face([b.p(at, y), b.p(mid - s, y + rise), b.p(mid + s, y + rise)], [(0, 1, 2)], rgb, (0.0, up, 0.0))
-            b.face([b.p(mid - s, y + rise), b.p(tip, y + rise * 0.55), b.p(mid + s, y + rise)], [(0, 1, 2)], rgb, (0.0, up, 0.0))
+            b.face([b.p(mid - s, y + rise), b.p(tip, y + rise * (1 - hang)), b.p(mid + s, y + rise)], [(0, 1, 2)], rgb, (0.0, up, 0.0))
+
+
+def _bush(b: Builder, at, g: float, r: float, high: float, colours, turn: float) -> None:
+    """A mound of leaves that stand out of a dark middle, lighter toward the top."""
+    dark = tuple(int(v * 0.5) for v in colours[1])
+    _cone(b, _ring(at, r * 0.55, turn), g, _ring(at, r * 0.3, turn), g + high * 0.62, dark)
+    for k in range(BUSH_LEAVES):
+        up = (k + 0.5) / BUSH_LEAVES                                                  # 0 at the ground, 1 at the top
+        a, lean = turn + 2.39996 * k, 0.15 + 1.25 * up                                # golden-angle steps; the top ones stand upright
+        d, side = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+        long, wide = r * (0.72 - 0.16 * up), r * 0.19
+        foot, y0 = at + d * r * 0.42 * (1 - up), g + high * (0.06 + 0.5 * up)
+        mid, tip = foot + d * long * 0.5 * np.cos(lean), foot + d * long * np.cos(lean * 0.8)
+        y1, y2 = y0 + long * 0.55 * np.sin(lean), min(y0 + long * 0.85 * np.sin(lean), g + high)
+        rgb = tuple(int(min(v * (0.74 + 0.36 * up), 255)) for v in colours[k % len(colours)])
+        out = (d[0] * np.sin(lean), np.cos(lean) + 0.2, -d[1] * np.sin(lean))
+        for face in (1.0, -1.0):
+            b.face([b.p(foot, y0), b.p(mid - side * wide, y1), b.p(tip, y2), b.p(mid + side * wide, y1)], [(0, 1, 2), (0, 2, 3)], rgb, tuple(face * v for v in (-out[0], out[1], -out[2])))
 
 
 def draw(mesh, plan, kind: str, key: str) -> None:
@@ -103,15 +125,13 @@ def _cabana(b, plan, at, g, key) -> None:
 
 def _shrub(b, plan, at, g, key) -> None:
     r = float(np.linalg.norm(plan.ring - at, axis=1).min())
-    rgb, high, turn = SHRUBS[key % len(SHRUBS)], 0.7 + (key >> 4) % 7 * 0.1, key % 6
-    dark = tuple(int(v * 0.72) for v in rgb)
-    if key % 3 == 0:                                              # a ti: a tuft of long leaves on a stem
-        b.walls(_ring(at, 0.04), plan.base, g + high * 0.6, MULCH)
-        _leaves(b, at, g + high * 0.6, r, high * 0.4, rgb, wide=0.13)
-        return
-    _cone(b, _ring(at, r * 0.5, turn), g, _ring(at, r, turn), g + high * 0.55, dark, rgb)
-    _cone(b, _ring(at, r, turn), g + high * 0.55, _ring(at, r * 0.35, turn), g + high, rgb, dark)
-    b.flat(_ring(at, r * 0.35, turn), g + high, rgb)
+    high, turn = 0.7 + (key >> 4) % 7 * 0.1, key % 6
+    if key % 3:
+        return _bush(b, at, g, r, high, BUSHES[(key >> 8) % len(BUSHES)], turn)
+    rgb = TIS[(key >> 8) % len(TIS)]                              # a ti: a tuft of long leaves on a stem, the old ones hanging
+    b.walls(_ring(at, 0.04), plan.base, g + high * 0.5, MULCH)
+    _leaves(b, at, g + high * 0.42, r, high * 0.24, tuple(int(v * 0.8) for v in rgb), 7, 0.1, turn, 1.3)
+    _leaves(b, at, g + high * 0.5, r * 0.62, high * 0.5, rgb, 6, 0.08, turn + 0.4, 0.0)
 
 
 def _bed(b, plan, at, g, key) -> None:
