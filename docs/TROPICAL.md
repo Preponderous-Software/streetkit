@@ -118,7 +118,20 @@ build reads beside the sample (a way with the same id takes the place of the map
 | `building=hedge`, `parasol`, `lamp`, `lounger`, `cabana`, `table`, `planter` | what stands about a pool |
 | `building=bed`, `shrub`, `paving`, `pathlight` | a garden: a bed of dark mulch with an edging, a bush or a ti plant, a paved terrace, a low light beside a path |
 
+Hotels are drawn from these (`streetkit/core/tropical_hotels.py`):
+
+| Tags | What it draws |
+|---|---|
+| `lanai=open` | a lanai a storey along the long walls, 1.5 m deep inside the outline, with a railing, and walls between the rooms out to its edge |
+| `lanai=band` | the same behind solid pale parapets that run unbroken |
+| `lanai:ends=yes` | lanais on the short walls too, which are plain otherwise, with one window a storey |
+| `building:levels` | the storeys, where that makes each 2.5 to 3.4 m high; otherwise they are counted from the height |
+| `height`, `roof:height`, `roof:shape=hipped` | as they say; without `height` the lidar's, with its higher blocks |
+
+The outline is that of the roof, as a survey sees it. A curved front made of short walls is one wall. A light well is the inner ring of a
+multipolygon; give such a hotel its `height`, for the lidar's cells in the well would lower it.
+
 At night a stream with `litGlass` in its config lights these buildings' own panes a room at a time, and the globes of `lamp` and
 `pathlight` and the lanterns beside the bungalows' doors, each with a pool of light (`include/streetkit/night_glass.h`).
 
-The outline of a bungalow is its roof's. `lanai` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
+The outline of a bungalow is its roof's. `lanai`, `lanai:ends` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
