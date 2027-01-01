@@ -33,6 +33,7 @@ POOL = (46, 142, 176)
 POOL_DECK = (196, 178, 160)
 POOL_DECK_M = 2.6             # metres of deck round a pool
 POOL_LIFT = 0.14
+EDGE_CELLS = 1.0              # the colours of two areas run into each other over this many cells to each side of the edge
 ROAD = (112, 108, 104)
 WALK = (206, 194, 174)        # paths of pale concrete
 ROOF_FROM_AFAR = (176, 162, 142)
@@ -154,13 +155,33 @@ def area_colours(rgb: tuple, ring: np.ndarray, east: np.ndarray, north: np.ndarr
     return np.broadcast_to(np.array(rgb, np.float32), east.shape + (3,))
 
 
+def share_inside(east: np.ndarray, north: np.ndarray, ring: np.ndarray, reach: float) -> np.ndarray:
+    """How much of an area each point of a grid has: 1 inside, 0 outside, and between the two within `reach` of its edge. A grid that is
+    only ever in or out shows a slanting edge as steps."""
+    off = np.full(east.shape, reach, np.float32)
+    x, y = east[0], north[:, 0]
+    for (x0, y0), (x1, y1) in zip(ring, np.roll(ring, -1, axis=0)):
+        cols = np.nonzero((x >= min(x0, x1) - reach) & (x <= max(x0, x1) + reach))[0]
+        rows = np.nonzero((y >= min(y0, y1) - reach) & (y <= max(y0, y1) + reach))[0]
+        if not len(cols) or not len(rows):
+            continue
+        near = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+        e, n = east[near] - x0, north[near] - y0
+        dx, dy = x1 - x0, y1 - y0
+        t = np.clip((e * dx + n * dy) / max(dx * dx + dy * dy, 1e-9), 0.0, 1.0)
+        off[near] = np.minimum(off[near], np.hypot(e - t * dx, n - t * dy))
+    return 0.5 + np.where(points_in_ring(east, north, ring), off, -off) / (2 * reach)
+
+
 def paint(ground: Ground, painted: list, above_sea: np.ndarray, east: np.ndarray, north: np.ndarray) -> np.ndarray:
     """The sRGB bytes of every point of a grid: the tiles' and the overview's alike. `east` grows along the columns and
     `north` falls along the rows."""
     colours = base_colours(ground, east, north)
     beach = np.zeros(east.shape, np.float32)
     lo, hi = (east.min(), north.min()), (east.max(), north.max())
+    reach = EDGE_CELLS * float(east[0, 1] - east[0, 0])
     for box, ring, rgb in painted:
+        box = box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach
         if box[2] < lo[0] or box[0] > hi[0] or box[3] < lo[1] or box[1] > hi[1]:
             continue
         cols = np.nonzero((east[0] >= box[0]) & (east[0] <= box[2]))[0]
@@ -169,10 +190,11 @@ def paint(ground: Ground, painted: list, above_sea: np.ndarray, east: np.ndarray
             continue
         window = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
         e, n = east[window], north[window]
-        inside = points_in_ring(e, n, ring)
+        share = share_inside(e, n, ring, reach)
+        inside = share > 0
         if rgb == BEACH:
-            beach[window][inside] = 1.0
-        colours[window][inside] = area_colours(rgb, ring, e[inside], n[inside])
+            beach[window] = np.maximum(beach[window], share)
+        colours[window][inside] = mix(colours[window][inside], area_colours(rgb, ring, e[inside], n[inside]), share[inside])
     out = np.clip(np.rint(colours), 0, 255).astype(np.uint8)
     paint_shore(out, ground.shore, above_sea, east, north, beach)
     return out
