@@ -24,7 +24,6 @@ constexpr float kPalmLean = 0.085f;        // and at most by its lean
 constexpr float kPalmApex = 0.42f;         // the crown rises this many crown radii over the top of the trunk
 constexpr float kPalmDetail = 75.0f;       // metres: nearer palms have all their fronds
 constexpr float kPalmReach = 1.6f;         // palms are cheap, so they are drawn this many times as far as other trees
-constexpr float kPalmStep = 4.0f;          // metres the viewer moves before the palms around are chosen again
 constexpr int kPalmFronds = 16, kPalmFarFronds = 9;
 
 // Where one palm stands and how it differs from the next, all from its place, so that a tile reloads the same.
@@ -137,12 +136,10 @@ public:
     int near() const { return near_; }          // drawn with all their fronds
     int far() const { return far_; }
     // The palms changed: a tile came or went.
-    void invalidate() { stale_ = true; }
+    void invalidate() { window_.invalidate(); }
     // The engine's meshes are gone, with its context.
     void forget() { *this = PalmField{}; }
-    bool due(float x, float z, float reach) const {
-        return stale_ || std::hypot(x - x_, z - z_) > kPalmStep || std::fabs(reach - reach_) > 0.1f * reach_;
-    }
+    bool due(float x, float z, float reach) const { return window_.due(x, z, reach); }
 
     // Shows the palms within `reach` of (x, z). `each(visit)` calls visit(palm) for every palm in memory. False when Strata refused a mesh.
     template <typename Each>
@@ -171,8 +168,7 @@ public:
         if (!setPlants(engine, "palms", ids_[0], trunks_) || !setPlants(engine, "palms", ids_[1], crowns_) || !setPlants(engine, "palms", ids_[2], distant_)) return false;
         near_ = static_cast<int>(crowns_.size());
         far_ = static_cast<int>(distant_.size());
-        x_ = x, z_ = z, reach_ = reach;
-        stale_ = false;
+        window_.chosen(x, z, reach);
         return true;
 #else
         (void)engine, (void)x, (void)z, (void)reach, (void)each;
@@ -183,9 +179,9 @@ public:
 private:
     static constexpr float kPalmPlain[4] = {1, 1, 1, 1};
 
-    bool stale_ = true, ready_ = false;
+    PlantWindow window_;
+    bool ready_ = false;
     int near_ = 0, far_ = 0;
-    float x_ = 0, z_ = 0, reach_ = 0;
     uint32_t ids_[3] = {0, 0, 0};
 #if STRATA_ABI_MINOR >= 22
     std::vector<StrataMeshInstance> trunks_, crowns_, distant_;

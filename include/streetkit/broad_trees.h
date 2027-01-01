@@ -172,16 +172,13 @@ inline PlantMesh broadBlossomMesh() {
 // The broad trees around the viewer, on the GPU. Nothing is uploaded until the first one.
 class BroadField {
 public:
-    static constexpr float kStep = 4.0f;   // metres the viewer moves before they are chosen again
     int meshes() const { return ready_ ? 3 : 0; }
     int near() const { return near_; }          // drawn with their leaves
     int far() const { return far_; }
     int flowering() const { return flowering_; }
-    void invalidate() { stale_ = true; }        // a tile came or went
+    void invalidate() { window_.invalidate(); }        // a tile came or went
     void forget() { *this = BroadField{}; }     // the engine's meshes are gone, with its context
-    bool due(float x, float z, float reach) const {
-        return stale_ || std::hypot(x - x_, z - z_) > kStep || std::fabs(reach - reach_) > 0.1f * reach_;
-    }
+    bool due(float x, float z, float reach) const { return window_.due(x, z, reach); }
 
     // Shows the trees within `reach` of (x, z). `each(visit)` calls visit(tree) for every one in memory. False when Strata refused a mesh.
     template <typename Each>
@@ -210,8 +207,7 @@ public:
         near_ = static_cast<int>(whole_.size());
         far_ = static_cast<int>(plain_.size());
         flowering_ = static_cast<int>(blossoms_.size());
-        x_ = x, z_ = z, reach_ = reach;
-        stale_ = false;
+        window_.chosen(x, z, reach);
         return true;
 #else
         (void)engine, (void)x, (void)z, (void)reach, (void)each;
@@ -220,9 +216,9 @@ public:
     }
 
 private:
-    bool stale_ = true, ready_ = false;
+    PlantWindow window_;
+    bool ready_ = false;
     int near_ = 0, far_ = 0, flowering_ = 0;
-    float x_ = 0, z_ = 0, reach_ = 0;
     uint32_t ids_[3] = {0, 0, 0};
 #if STRATA_ABI_MINOR >= 22
     std::vector<StrataMeshInstance> whole_, plain_, blossoms_;
