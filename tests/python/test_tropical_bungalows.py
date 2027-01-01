@@ -73,8 +73,9 @@ def test_a_tower_has_round_lanais_only_when_the_map_says_so():
     _, at, _, rgb = drawn(box(78, 18), {**tags, "lanai": "round"})
     rails = at[(rgb == bungalows.RAILING).all(axis=1)]
     assert len(rails) and rails[:, 1].min() > bungalows.GROUND_M and rails[:, 1].max() < 31.5
-    assert at[:, 0].min() == pytest.approx(-bungalows.ROUND_OUT, abs=0.1)
-    assert not (plain[:, 0] < -1.4).any()
+    assert at[:, 2].max() == pytest.approx(bungalows.ROUND_OUT, abs=0.1)        # the long south wall's, half-round
+    assert at[:, 0].min() == pytest.approx(-1.3, abs=0.1)                       # the end's, shallower and side by side
+    assert not (plain[:, 2] > 1.4).any()
 
 
 def test_a_walled_terrace_has_a_way_in_at_the_middle():
