@@ -39,21 +39,51 @@ inline bool plantMeshesSupported() {
 #endif
 }
 
+// Which way the viewer looks. Strata draws every copy of an instanced mesh, in every shadow pass too, so the far plants that are
+// out of view are left out when the copies are chosen. Without a direction none is.
+struct PlantLook {
+    float x = 0, z = 0;      // the way ahead in the world, a unit vector
+    float cosHalf = -1;      // of the angle either side of it that is in view, with room to turn
+
+    bool sees(float dx, float dz, float distance) const { return dx * x + dz * z >= cosHalf * distance; }
+};
+constexpr float kPlantTurn = 10;        // degrees the viewer turns before the plants are chosen again
+constexpr float kPlantMargin = 16;      // degrees beyond the picture's edge that are still drawn: the turn, and a crown's width
+constexpr float kPlantSteepest = 38;    // degrees: a view steeper than this has all round it in the picture
+
+// For a camera that looks along `yaw` (a compass bearing, -z being north) and `pitch`, in degrees, with a picture `aspect` times as
+// wide as it is high and `verticalFov` high.
+inline PlantLook plantLook(float yaw, float pitch, float verticalFov, float aspect) {
+    constexpr float kRadian = 3.14159265f / 180;
+    if (std::fabs(pitch) > kPlantSteepest) return {};
+    // Looking up or down widens the sweep of bearings in the picture.
+    const float wide = std::tan(verticalFov * 0.5f * kRadian) * aspect, flat = std::cos(std::min(std::fabs(pitch) + verticalFov * 0.5f, 80.0f) * kRadian) / std::cos(verticalFov * 0.5f * kRadian);
+    const float half = std::atan(wide / std::max(flat, 0.05f)) / kRadian + kPlantMargin;
+    if (half >= 180) return {};
+    return {std::sin(yaw * kRadian), -std::cos(yaw * kRadian), std::cos(half * kRadian)};
+}
+
 // Where the plants around the viewer were last chosen, and when they have to be chosen again.
 class PlantWindow {
 public:
     static constexpr float kStep = 4.0f;   // metres the viewer moves before that
     void invalidate() { stale_ = true; }   // a tile came or went
+    void look(const PlantLook& l) { look_ = l; }
+    const PlantLook& look() const { return look_; }
     bool due(float x, float z, float reach) const {
+        const float turned = look_.x * chosenFor_.x + look_.z * chosenFor_.z;
+        if (std::fabs(look_.cosHalf - chosenFor_.cosHalf) > 0.05f || (look_.cosHalf > -1 && turned < std::cos(kPlantTurn * 3.14159265f / 180))) return true;
         return stale_ || std::hypot(x - x_, z - z_) > kStep || std::fabs(reach - reach_) > 0.1f * reach_;
     }
     void chosen(float x, float z, float reach) {
         x_ = x, z_ = z, reach_ = reach;
+        chosenFor_ = look_;
         stale_ = false;
     }
 
 private:
     bool stale_ = true;
+    PlantLook look_, chosenFor_;
     float x_ = 0, z_ = 0, reach_ = 0;
 };
 

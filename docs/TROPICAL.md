@@ -72,6 +72,9 @@ shower. Which ones, and in which colour, goes by their place: it is not surveyed
 In the tile, a block after the trees says which are palms ([TILES-v2.md](TILES-v2.md)). An older reader passes over it and
 draws round trees.
 
+Strata draws every copy of an instanced mesh whether it is in view or not, and again for each layer of shadow. `Stream::lookTowards`
+tells the stream which way the viewer looks, and the far palms and trees out of view are then left out.
+
 ## The sea past the map
 
 `include/streetkit/tropical.h` has the colour the tiles' sea ends in. An app that lays a flat sheet of it to the horizon should put
