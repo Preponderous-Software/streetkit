@@ -698,11 +698,11 @@ static void testMeshBudget() {
     CHECK(terrainBandsFor(6, 0, kLimit, kReserved) >= 1 && terrainBandsFor(6, 1000, kLimit, kReserved) == 1);
 }
 
-static void testPlainText() {
+static void testPlainText() {   // in UTF-8 bytes: a compiler may put other letters than ours into its own code page
     CHECK(streetkit::plainText("Old Town Square") == "Old Town Square");
-    CHECK(streetkit::plainText("Hanaka\u02bb\u014d\u02bb\u014d") == "Hanaka'o'o");
-    CHECK(streetkit::plainText("K\u0101\u02bbanapali") == "Ka'anapali");
-    CHECK(streetkit::plainText("\u4e2d") == "?");       // a letter it does not know is one mark, not three
+    CHECK(streetkit::plainText("Hanaka\xCA\xBB\xC5\x8D\xCA\xBB\xC5\x8D") == "Hanaka'o'o");
+    CHECK(streetkit::plainText("K\xC4\x81\xCA\xBB" "anapali") == "Ka'anapali");
+    CHECK(streetkit::plainText("\xE4\xB8\xAD") == "?");       // a letter it does not know is one mark, not three
     CHECK(streetkit::plainText("a\xC4") == "a?");       // cut off in the middle of a letter
 }
 
