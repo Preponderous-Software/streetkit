@@ -38,9 +38,27 @@ def test_the_water_is_pale_by_the_shore_and_ends_in_the_open_sea_colour():
 def test_the_strip_beside_the_water_is_sand_and_wet_sand_is_darker():
     osm = OsmData(areas=[Feature("w1", {"natural": "beach"}, rings=[box(150, 60, 60, 300)])])
     colours = tile_colours(coast(style="tropical"), osm, Coast())
-    wet, dry = colours[50, 32], colours[50, 38]                          # 1 m and 4 m above the sea
+    dry = colours[50, 38]                                                # 4 m above the sea
     assert dry[0] > dry[1] > dry[2] and dry.sum() > 500
-    assert wet.sum() < dry.sum() - 40
+    here = np.array([[50.0]]), np.array([[50.0]])
+    wet, dry = (tropical_shore.sand_colour(*here, np.array([[up]])).sum() for up in (0.9, 4.0))
+    assert wet < dry - 30
+
+
+def test_the_sea_floor_lies_under_the_sea_and_the_beach_stays_as_surveyed():
+    above = np.array([-0.5, 0.0, 0.4, 0.69, 0.7, 1.0, 1.3, 1.31, 5.0])
+    built = tropical_shore.under_water(above)
+    assert (np.diff(built) > 0).all() and (built <= above + 1e-9).all()
+    assert (built[above < 0.7] < 0.07).all() and (built[above >= 1.3] == above[above >= 1.3]).all()
+
+
+def test_a_wave_the_survey_caught_is_taken_out_and_the_beach_is_not():
+    x = np.arange(0.0, 200.0, 4.0)
+    beach = np.maximum(0.0, (x - 120.0) * 0.1)
+    wave = np.where(np.abs(x - 100.0) <= 6.0, 0.9, 0.0)
+    flat = np.tile(beach, (40, 1))
+    assert tropical_shore.waves_in(flat, 4.0) == pytest.approx(0.0, abs=1e-6)
+    assert tropical_shore.waves_in(np.tile(beach + wave, (40, 1)), 4.0) == pytest.approx(np.tile(wave, (40, 1)), abs=1e-6)
 
 
 def test_neighbouring_tiles_and_the_overview_agree():

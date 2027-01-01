@@ -57,6 +57,7 @@ class Overview:
     colours: np.ndarray          # sRGB bytes
 
 
+HEIGHT_STEPS = 128.0             # of them a metre, in a tropical tile's ground: finer shows nowhere, and takes a quarter more to download
 OVERVIEW_DROP = 1.0              # metres below the lowest detailed ground in reach of a sample
 OVERVIEW_MAX_SAMPLES = 1025      # what one Strata terrain tile holds per side
 OVERVIEW_ROOF = (120, 112, 104)  # roofs smaller than a sample tint it this colour
@@ -96,7 +97,11 @@ def build_overview(area: Area, osm: OsmData, painted: list, dem, datum: float) -
         colours[window][points_in_ring(gx[window], gy[window], ring)] = rgb
 
     if area.style == "tropical":
-        colours = tropical.paint(tropical.ground_of(area, osm, dem), painted, dem.height(gx, gy), gx, gy).astype(np.float32)
+        ground = tropical.ground_of(area, osm, dem)
+        above_sea = tropical.without_waves(ground.shore, dem.height(gx, gy), gx, gy)
+        colours = tropical.paint(ground, painted, above_sea, gx, gy).astype(np.float32)
+        if ground.shore is not None:   # the detailed ground goes down under the sea, and this stays below it
+            heights = tropical.under_water(heights + datum + OVERVIEW_DROP) - datum - OVERVIEW_DROP
     if area.style == "cyclades":
         shore = dem.height(gx, gy)
         cyclades.paint_sea(flat := np.clip(colours, 0, 255).astype(np.uint8), shore, gx, gy)
@@ -401,7 +406,9 @@ def terrain_grids(area: Area, tile: Tile, osm_painted: list, dem, datum: float):
     east, north = gx[1:-1, 1:-1], gz[1:-1, 1:-1]
     colours = np.clip(np.rint(ground_colours(east, north, area.ground, GRASS)), 0, 255).astype(np.uint8)
     if tile.ground is not None:
-        return samples, heights.astype(np.float32), tropical.paint(tile.ground, osm_painted, heights[1:-1, 1:-1] + datum, east, north)
+        above_sea = tropical.without_waves(tile.ground.shore, heights + datum, gx, gz)
+        built = tropical.under_water(above_sea) if tile.ground.shore is not None else above_sea
+        return samples, (np.round((built - datum) * HEIGHT_STEPS) / HEIGHT_STEPS).astype(np.float32), tropical.paint(tile.ground, osm_painted, above_sea[1:-1, 1:-1], east, north)
     mountain = area.terrain == "mountain"
     island = area.style == "cyclades"
     if mountain:
