@@ -56,6 +56,19 @@ three of Strata's meshes.
 | A palm further off | 84 |
 | A round broadleaf tree, for comparison | 864 |
 
+## Broad trees
+
+The others are drawn the same way (`include/streetkit/broad_trees.h`): a trunk that forks, and a lumpy crown with leaves standing
+out of it. One in three of those under 8 m is in flower, in the colours of plumeria, bougainvillea, pink shower, poinciana or golden
+shower. Which ones, and in which colour, goes by their place: it is not surveyed. They take three meshes too.
+
+| | Triangles |
+| --- | --- |
+| A broad tree within 70 m | 860 |
+| One further off | 96 |
+| The blossoms, within 150 m | 168 |
+| The balls an older Strata draws | 1,536 and a trunk |
+
 In the tile, a block after the trees says which are palms ([TILES-v2.md](TILES-v2.md)). An older reader passes over it and
 draws round trees.
 
