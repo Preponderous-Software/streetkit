@@ -17,7 +17,7 @@ from .terrain import slope_degrees, value_noise
 SEA_LEVEL = 0.7               # metres above the elevation model's zero: below this is water
 SEA_FAR = (18, 86, 138)       # the open sea, which an app continues to the horizon (include/streetkit/tropical.h)
 # The water's colour by metres from the shore; between two of them it is mixed.
-DEPTHS = [(0.0, (176, 206, 192)), (12.0, (134, 192, 184)), (45.0, (90, 172, 174)), (120.0, (56, 148, 168)),
+DEPTHS = [(0.0, (150, 184, 166)), (12.0, (116, 178, 168)), (45.0, (84, 166, 170)), (120.0, (56, 148, 168)),
           (260.0, (36, 122, 160)), (520.0, (24, 100, 148)), (900.0, SEA_FAR)]
 SEA_REACH = DEPTHS[-1][0]
 REEF = (22, 84, 104)
@@ -25,12 +25,16 @@ REEF_FROM, REEF_FULL, REEF_TO, REEF_END = 50.0, 130.0, 330.0, 560.0   # metres f
 ROCK_REEF_M = 110.0           # round a rocky shore the water is dark with rock out to here
 EDGE_FADE_M = 350.0           # the shallows narrow to nothing over this much of the area's edge, to meet the open sea
 SAND, SAND_PALE = (208, 188, 152), (218, 202, 172)
-WET_SAND = (177, 154, 120)
+WET_SAND = (190, 169, 135)
 FOAM = (236, 244, 238)
 SHORE_SAND_M = 14.0           # an unmapped shore is sand this far from the water, give or take
 SAND_TOP = 3.4                # and no higher than this many metres above the sea
-WET_TOP = 1.2                 # metres above SEA_LEVEL that the sand is dry from, give or take; damp below, wettest at the water
+WET_TOP = 0.9                 # metres above SEA_LEVEL that the sand is dry from, give or take; damp below, wettest at the water
 WASH_M = 0.2                  # the water thins out over this height each side of SEA_LEVEL
+# The survey holds the sea level, and a beach at its foot hardly steeper: water painted there would lie dry, in sight, above an
+# app's moving water at 0. So the ground goes down under it: metres above the elevation model's zero, as surveyed and as built.
+FOOT = ([0.0, SEA_LEVEL, 1.3], [-0.6, 0.06, 1.3])
+WAVE_TOP, WAVE_HALF_M = 1.3, 12.0   # a ridge lower than this and narrower than twice this is a wave the survey caught, not sand
 LAVA, LAVA_WARM = (52, 46, 44), (88, 70, 60)
 LAVA_REACH_M = 60.0           # rock this near the sea is lava
 LAVA_SPILL_M = 95.0           # and the low shore this near a rocky one is broken rock too, where the map has no sand
@@ -115,6 +119,7 @@ class Shore:
     inland: Field                # metres from the water, 0 in it
     rocky: Field                 # 0..1: how much of the ground is steep rock
     rock_near: Field             # metres from a rocky shore
+    waves: Field                 # metres to take off the surveyed heights: the waves in them, 0 elsewhere
     bounds: tuple
 
 
@@ -122,7 +127,9 @@ class Shore:
 def shore_of(area, dem) -> Shore | None:
     """The coast of an area, or None where it has no sea. Made once and shared by every tile and the overview."""
     grid = Grid(area)
-    heights = grid.heights(dem)
+    surveyed = grid.heights(dem)
+    waves = waves_in(surveyed, grid.cell)
+    heights = surveyed - waves
     water = heights < SEA_LEVEL
     if not water.any():
         return None
@@ -135,7 +142,36 @@ def shore_of(area, dem) -> Shore | None:
     rocky = np.clip((dense - 0.16) / 0.22, 0.0, 1.0)
     rock = rocky > 0.5
     rock_near = distance_to(rock, grid.cell, 2 * ROCK_REEF_M) if rock.any() else np.full(water.shape, 2 * ROCK_REEF_M)
-    return Shore(grid.field(offshore), grid.field(inland), grid.field(rocky), grid.field(rock_near), area.bounds())
+    return Shore(grid.field(offshore), grid.field(inland), grid.field(rocky), grid.field(rock_near), grid.field(waves), area.bounds())
+
+
+def waves_in(heights: np.ndarray, cell: float) -> np.ndarray:
+    """How far each height stands on a wave: above the highest level ground wide enough to be a beach that reaches it."""
+    radius = max(1, int(round(WAVE_HALF_M / cell)))
+    low = np.where(heights < WAVE_TOP, heights, WAVE_TOP)
+    level = -lowest_near(-lowest_near(low, radius), radius)
+    return (heights - np.minimum(level, heights)) * (1.0 - step(heights, WAVE_TOP - 0.3, WAVE_TOP))
+
+
+def lowest_near(values: np.ndarray, radius: int) -> np.ndarray:
+    """The least of the square of cells within `radius` of each."""
+    for axis in (0, 1):
+        padded = np.pad(values, [(radius, radius) if a == axis else (0, 0) for a in (0, 1)], mode="edge")
+        values = np.lib.stride_tricks.sliding_window_view(padded, 2 * radius + 1, axis=axis).min(axis=-1)
+    return values
+
+
+def without_waves(shore: Shore | None, above_sea: np.ndarray, east: np.ndarray, north: np.ndarray) -> np.ndarray:
+    """Surveyed heights with the waves taken out."""
+    if shore is None:
+        return above_sea
+    return above_sea - np.minimum(shore.waves.at(east, north), np.maximum(above_sea, 0.0)) * (1.0 - step(above_sea, WAVE_TOP - 0.3, WAVE_TOP))
+
+
+def under_water(above_sea: np.ndarray) -> np.ndarray:
+    """Heights with the foot of the shore led down under the sea (FOOT)."""
+    known, built = FOOT
+    return np.where(above_sea < known[0], above_sea + built[0], np.where(above_sea < known[-1], np.interp(above_sea, known, built), above_sea))
 
 
 def mean_near(values: np.ndarray, radius: int) -> np.ndarray:
@@ -222,7 +258,7 @@ def paint_shore(colours: np.ndarray, shore: Shore | None, above_sea: np.ndarray,
         e, n = east[water], north[water]
         off = shore.offshore.at(e, n)
         sea = water_colour(shore, e, n)
-        foam = (1.0 - step(off, 1.0, 7.0 + 6.0 * value_noise(e, n, 18.0))) * 0.55      # the last of a wave on the sand
+        foam = (1.0 - step(off, 1.0, 7.0 + 6.0 * value_noise(e, n, 18.0))) * 0.2      # the last of a wave on the sand
         thin = 1.0 - step(above_sea[water], SEA_LEVEL - WASH_M, SEA_LEVEL + WASH_M)     # the sand shows through the last of it
         ground[water] = mix(ground[water], mix(sea, FOAM, foam), thin)
     colours[:] = np.clip(np.rint(ground), 0, 255).astype(np.uint8)

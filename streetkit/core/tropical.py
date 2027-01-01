@@ -13,13 +13,14 @@ import numpy as np
 from .buildings import Builder, inset_ring, triangulate
 from .mesh import clean_ring, points_in_ring, signed_area
 from .terrain import value_noise
-from .tropical_shore import SAND, Field, Grid, Shore, distance_to, mean_near, mix, mottle, paint_shore, shore_of, step
+from .tropical_shore import SAND, Field, Grid, Shore, distance_to, mean_near, mix, mottle, paint_shore, shore_of, step, under_water, without_waves
 
 DRY_GRASS, DRY_PALE = (186, 160, 98), (206, 184, 126)      # the slopes in the dry season
 DRY_SCRUB = (128, 122, 72)
 GULCH = (104, 118, 62)        # what grows where water runs
 EARTH = (150, 92, 62)         # red-brown soil: tracks, and between rows of coffee
-LAWN, LAWN_PALE = (94, 124, 70), (114, 140, 84)
+LAWN, LAWN_PALE = (98, 132, 66), (126, 154, 84)
+LAWN_DRY = (152, 156, 96)     # where the sun and feet have thinned it
 FAIRWAY, FAIRWAY_STRIPE = (104, 142, 76), (118, 154, 86)
 GREEN = (130, 168, 100)
 BUNKER = (240, 226, 190)
@@ -124,8 +125,11 @@ def base_colours(ground: Ground, east: np.ndarray, north: np.ndarray) -> np.ndar
 
 
 def lawn_colour(east: np.ndarray, north: np.ndarray) -> np.ndarray:
-    return mix(np.broadcast_to(np.array(LAWN, np.float32), east.shape + (3,)), LAWN_PALE,
-                mottle(east, north, 14.0))
+    """Grass in soft patches, paler and thinner here and there, with a grain too fine to have a shape."""
+    colour = mix(np.broadcast_to(np.array(LAWN, np.float32), east.shape + (3,)), LAWN_PALE, step(mottle(east, north, 14.0), 0.1, 0.9))
+    colour = mix(colour, LAWN_DRY, 0.35 * step(mottle(east + 410.0, north - 230.0, 21.0), 0.58, 0.82))
+    grain = 0.93 + 0.14 * mottle(east - 90.0, north + 50.0, 4.5)
+    return colour * grain[..., None].astype(np.float32)
 
 
 def long_side(ring: np.ndarray) -> np.ndarray:
