@@ -176,6 +176,7 @@ public:
     int near() const { return near_; }          // drawn with their leaves
     int far() const { return far_; }
     int flowering() const { return flowering_; }
+    void look(const PlantLook& l) { window_.look(l); }
     void invalidate() { window_.invalidate(); }        // a tile came or went
     void forget() { *this = BroadField{}; }     // the engine's meshes are gone, with its context
     bool due(float x, float z, float reach) const { return window_.due(x, z, reach); }
@@ -190,7 +191,7 @@ public:
         blossoms_.clear();
         each([&](const BroadTree& t) {
             const float d = std::hypot(t.x - x, t.z - z);
-            if (d > reach) return;
+            if (d > reach || (d > kBroadDetail && !window_.look().sees(t.x - x, t.z - z, d))) return;
             const float c = std::cos(t.turn) * t.radius, s = std::sin(t.turn) * t.radius;
             const std::array<float, 3> right = {c, 0, -s}, up = {0, t.height, 0}, back = {s, 0, c}, at = {t.x, t.y, t.z};
             const float tint[4] = {t.r, t.g, t.b, 1};

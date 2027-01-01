@@ -180,6 +180,13 @@ public:
         return dressed_;
     }
 
+    // Which way the viewer looks (plantLook), before treesNear: the far palms and broad evergreens that are out of view are then not
+    // drawn. An app that never calls this has them all round.
+    void lookTowards(const PlantLook& look) {
+        palms_.look(look);
+        broad_.look(look);
+    }
+
     // The season and the weather as they paint the world. The trees are dressed as they are handed out (treesNear), so a new
     // date shows at once. The ground is painted as a tile is uploaded, so when the snow or the grass changes, the tiles in
     // memory are uploaded again over the next updates, nearest first, each swapped in as it is ready: nothing goes missing

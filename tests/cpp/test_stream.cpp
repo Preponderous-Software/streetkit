@@ -510,6 +510,30 @@ void testBroadTreeShape() {
     CHECK(flowering > 50 && flowering < 160);
 }
 
+// The far plants out of view are not drawn; a steep or a wide view has them all, and a small turn changes nothing.
+void testPlantLook() {
+    const PlantLook north = plantLook(0, 0, 50, 0.5f), all;
+    CHECK(north.sees(0, -100, 100) && !north.sees(0, 100, 100) && !north.sees(100, 0, 100) && all.sees(0, 100, 100));
+    CHECK(plantLook(90, 0, 50, 0.5f).sees(100, 0, 100) && plantLook(0, 60, 50, 1).sees(0, 100, 100));
+    // Whatever is in the picture is seen: points along its edges, for several pictures.
+    for (float pitch : {-35.0f, -12.0f, 0.0f, 20.0f})
+        for (float aspect : {0.5f, 1.0f, 2.2f}) {
+            const PlantLook look = plantLook(0, pitch, 70, aspect);
+            const float p = pitch * 3.14159265f / 180, tall = std::tan(35 * 3.14159265f / 180);
+            for (float up = -1; up <= 1; up += 0.25f) {
+                const float x = tall * aspect, ahead = std::cos(p) - up * tall * std::sin(p);
+                CHECK(look.sees(x, -ahead, std::hypot(x, ahead)));
+            }
+        }
+    PlantWindow w;
+    w.look(north);
+    w.chosen(0, 0, 100);
+    w.look(plantLook(6, 0, 50, 0.5f));
+    CHECK(!w.due(0, 0, 100));
+    w.look(plantLook(14, 0, 50, 0.5f));
+    CHECK(w.due(0, 0, 100));
+}
+
 // Broad evergreens are three instanced meshes however many there are, beside the palms' three.
 void testBroadTrees(StrataEngine* e) {
     World w;
@@ -976,6 +1000,7 @@ int main() {
     testConifers();
     testPalmShape();
     testBroadTreeShape();
+    testPlantLook();
     bool have = false;
     {
         Engine probe;   // a context is current for the engine made last, so none is kept while another is in use

@@ -136,6 +136,7 @@ public:
     int near() const { return near_; }          // drawn with all their fronds
     int far() const { return far_; }
     // The palms changed: a tile came or went.
+    void look(const PlantLook& l) { window_.look(l); }
     void invalidate() { window_.invalidate(); }
     // The engine's meshes are gone, with its context.
     void forget() { *this = PalmField{}; }
@@ -151,7 +152,7 @@ public:
         distant_.clear();
         each([&](const Palm& p) {
             const float d = std::hypot(p.x - x, p.z - z);
-            if (d > reach) return;
+            if (d > reach || (d > kPalmDetail && !window_.look().sees(p.x - x, p.z - z, d))) return;
             const std::array<float, 3> top = p.trunkAt(1);
             const float h = p.trunkHeight(), c = std::cos(p.turn), s = std::sin(p.turn), lean = p.lean * h;
             const float tint[4] = {p.r, p.g, p.b, 1};
