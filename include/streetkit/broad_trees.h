@@ -81,15 +81,15 @@ inline float broadShade(const std::array<float, 3>& way) {
     return (0.72f + 0.42f * (0.5f + 0.5f * way[1])) * std::clamp(0.55f + 0.5f * reach / std::max(0.3f, 0.5f * (around + 0.62f)), 0.6f, 1.12f);
 }
 
-// The crown's surface, `around` by `rows` pieces.
-inline void addBroadCrown(PlantMesh& m, int around, int rows) {
+// The crown's surface, `around` by `rows` pieces, at `share` of its reach.
+inline void addBroadCrown(PlantMesh& m, int around, int rows, float share) {
     const uint32_t first = static_cast<uint32_t>(m.positions.size() / 3);
     for (int i = 0; i <= rows; ++i)
         for (int k = 0; k < around; ++k) {
             const float down = 3.1415927f * static_cast<float>(i) / static_cast<float>(rows), a = 6.2831853f * (static_cast<float>(k) + 0.5f * static_cast<float>(i % 2)) / static_cast<float>(around);
             const std::array<float, 3> way = {std::sin(down) * std::cos(a), std::cos(down), std::sin(down) * std::sin(a)};
             const float light = broadShade(way) * (0.9f + 0.2f * broadChance(i * around + k, 1));
-            m.vertex(broadPoint(way, 0.95f), {way[0], way[1] + 0.25f, way[2]}, {light, light, light});
+            m.vertex(broadPoint(way, share), {way[0], way[1] + 0.25f, way[2]}, {light, light, light});
         }
     for (int i = 0; i < rows; ++i)
         for (int k = 0; k < around; ++k) {
@@ -151,7 +151,7 @@ inline PlantMesh broadNearMesh() {
         const float a = 0.5f + 1.5708f * static_cast<float>(k);
         addBroadLimb(m, 4, {0.02f, 0.28f, 0}, {0.46f * std::cos(a), 0.62f, 0.46f * std::sin(a)}, 0.05f, 0.02f);
     }
-    addBroadCrown(m, 16, 8);
+    addBroadCrown(m, 16, 8, 0.95f);
     addBroadLeaves(m, kBroadLeaves, 0.23f, 0.13f, 0.93f, false);
     return m;
 }
@@ -159,7 +159,7 @@ inline PlantMesh broadNearMesh() {
 inline PlantMesh broadFarMesh() {
     PlantMesh m;
     addBroadLimb(m, 3, {0, 0, 0}, {0, 0.55f, 0}, 0.08f, 0.05f);
-    addBroadCrown(m, 9, 5);
+    addBroadCrown(m, 9, 5, 1.12f);   // wide enough for the leaves it goes without
     return m;
 }
 
