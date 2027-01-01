@@ -18,7 +18,8 @@ constexpr uint8_t kGlobeSrgb[3] = {240, 240, 232};                    // GLOBE i
 constexpr uint32_t kLitRooms = 46;         // in a hundred
 constexpr float kRoomWidth = 3.7f;         // metres of a long pane to a room
 constexpr float kRoomSide = 4.0f, kRoomHeight = 2.7f;   // panes in the same box of this size belong to one room
-constexpr float kGlassLift = 0.06f;
+constexpr float kGlassLift = 0.06f, kGlobeLift = 0.008f;   // metres in front of the pane, and round a globe, which has corners
+constexpr float kGlobePoolLift = 0.23f;    // just over a path
 constexpr float kGlobeApart = 3.5f;        // globes nearer than this share a pool
 constexpr float kGlobeHighest = 3.2f;      // metres above the ground: a higher one lights no ground
 
@@ -52,7 +53,7 @@ inline GlowMesh litGlass(const TileMesh& buildings, float ox, float oz) {
         const float *b = a + 3, *c = a + 6, *d = a + 9;
         const float length = std::hypot(b[0] - a[0], b[2] - a[2]);
         const int rooms = globe ? 1 : std::max(1, static_cast<int>(std::lround(length / kRoomWidth)));
-        const float normal[3] = {nx, 0, nz};
+        const float normal[3] = {nx, 0, nz}, lift = globe ? kGlobeLift : kGlassLift;
         for (int k = 0; k < rooms; ++k) {
             if (out.indices.size() / 6 >= kMostWindows) return;
             const float from = (static_cast<float>(k) + (rooms > 1 ? 0.04f : 0.0f)) / static_cast<float>(rooms), to = (static_cast<float>(k + 1) - (rooms > 1 ? 0.04f : 0.0f)) / static_cast<float>(rooms);
@@ -68,7 +69,7 @@ inline GlowMesh litGlass(const TileMesh& buildings, float ox, float oz) {
             }
             const uint32_t v = static_cast<uint32_t>(out.vertices());
             const auto corner = [&](const float* l, const float* r, float share) {
-                out.vertex(l[0] + (r[0] - l[0]) * share + nx * kGlassLift + ox, l[1] + (r[1] - l[1]) * share, l[2] + (r[2] - l[2]) * share + nz * kGlassLift + oz, normal, color, u, 0.5f);
+                out.vertex(l[0] + (r[0] - l[0]) * share + nx * lift + ox, l[1] + (r[1] - l[1]) * share, l[2] + (r[2] - l[2]) * share + nz * lift + oz, normal, color, u, 0.5f);
             };
             corner(a, b, from);
             corner(a, b, to);
@@ -94,7 +95,7 @@ void addGlobePools(GlowMesh& out, const TileMesh& buildings, float ox, float oz,
         if (high > kGlobeHighest || lit.size() >= kMostLampsPerTile) return;
         if (std::any_of(lit.begin(), lit.end(), [&](const Spot& s) { return std::hypot(s.x - x, s.z - z) < kGlobeApart; })) return;
         lit.push_back({x, z});
-        addPool(out, x, z, height, std::clamp(2.6f + 2.2f * high, 3.5f, 8.0f));
+        addPool(out, x, z, height, std::clamp(2.4f + 2.2f * high, 3.2f, 8.0f), kGlobePoolLift);
     });
 }
 
