@@ -129,7 +129,8 @@ Hotels are drawn from these (`streetkit/core/tropical_hotels.py`):
 | `height`, `roof:height`, `roof:shape=hipped` | as they say; without `height` the lidar's, with its higher blocks |
 
 The outline is that of the roof, as a survey sees it. A curved front made of short walls is one wall. A light well is the inner ring of a
-multipolygon; give such a hotel its `height`, for the lidar's cells in the well would lower it.
+multipolygon; give such a hotel its `height`, for the lidar's cells in the well would lower it. A treetop in the lidar within 3 m of such a hotel's wall and nearly as high as it is taken for its
+railings, not planted.
 
 At night a stream with `litGlass` in its config lights these buildings' own panes a room at a time, and the globes of `lamp` and
 `pathlight` and the lanterns beside the bungalows' doors, each with a pool of light (`include/streetkit/night_glass.h`).

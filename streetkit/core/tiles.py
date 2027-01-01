@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import cyclades, tropical, tropical_buildings, tropical_trees
+from . import cyclades, tropical, tropical_buildings, tropical_hotels, tropical_trees
 from .cyclades_lanes import lane_faces
 from .cyclades_terraces import Terrace, carve, floor_of
 from .area import Area, tile_north_west, tile_of
@@ -322,12 +322,13 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
                     return True
             return False
 
-        built = context.built
+        built = tropical_hotels.with_edges(context.built, osm, lidar)
         if area.rock_surface:   # what stands on a rock is the rock, not a tree
             rocks = Rocks(osm, lidar)
             for tile in tiles.values():
                 tile.rocks = rocks
-            built = lambda e, n: context.built(e, n) | (rocks.at(e, n) > 0)
+            walls = built
+            built = lambda e, n: walls(e, n) | (rocks.at(e, n) > 0)
         found = [(e, n, height, crown) for e, n, height, crown in treetops(lidar, built)
                  if not on_road(e, n) and not any(np.hypot(e - me, n - mn) < 4 for me, mn in near_mapped.near(e, n))
                  and _inside(e, n, area, keys) is not None]
