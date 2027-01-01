@@ -482,6 +482,52 @@ void testPalms(StrataEngine* e) {
     CHECK(s.treesNear(95, 50, 20).empty() && s.palms().near() + s.palms().far() < 7);
 }
 
+// Nor does a broad evergreen: it stands as tall and as wide as its tree, costs less than one ball of leaves, and only some of the
+// low ones are in flower.
+void testBroadTreeShape() {
+    Tree t{10, 2, 20, 12, 5, 0.1f, 0.4f, 0.1f};
+    t.shape = TreeShape::Evergreen;
+    const BroadTree one = broadTreeOf(t, 100, 200), again = broadTreeOf(t, 100, 200);
+    CHECK(one.x == 110 && one.z == 220 && one.turn == again.turn && one.g == again.g && one.flower == -1);
+    const PlantMesh near = broadNearMesh(), far = broadFarMesh(), blossoms = broadBlossomMesh();
+    constexpr size_t kBall = 16 * 24 * 2;
+    CHECK(near.triangles() + blossoms.triangles() < kBall * 3 / 2 && far.triangles() < kBall / 6);   // two balls before
+    for (const PlantMesh* m : {&near, &far}) {
+        float low = 1, high = 0, wide = 0;
+        for (size_t i = 0; i < m->positions.size(); i += 3) {
+            wide = std::max(wide, std::hypot(m->positions[i], m->positions[i + 2]));
+            low = std::min(low, m->positions[i + 1]);
+            high = std::max(high, m->positions[i + 1]);
+        }
+        CHECK(low == 0 && high > 0.85f && high < 1.1f && wide > 0.8f && wide < 1.25f);
+        for (uint32_t i : m->indices) CHECK(i < m->positions.size() / 3);
+    }
+    int flowering = 0;
+    for (int i = 0; i < 300; ++i) {
+        t.x = static_cast<float>(i) * 1.7f, t.height = 5;
+        flowering += broadTreeOf(t, 0, 0).flower >= 0 ? 1 : 0;
+    }
+    CHECK(flowering > 50 && flowering < 160);
+}
+
+// Broad evergreens are three instanced meshes however many there are, beside the palms' three.
+void testBroadTrees(StrataEngine* e) {
+    World w;
+    const TileSource plain = w.source();
+    Stream s(e, w.manifest, kStart, config(60), [&](TileKey k, Tile& out, std::string* err) {
+        const TileFetch got = plain(k, out, err);
+        for (size_t i = 0; i < out.trees.size(); ++i) out.trees[i].shape = i == 0 ? TreeShape::Palm : TreeShape::Evergreen;
+        return got;
+    });
+    CHECK(s.update(95, 50, 2, 0));                             // tile 0: 3 trees, tile 1: 4 trees, one a palm in each
+    if (!plantMeshesSupported()) return;
+    const int meshes = s.meshes();
+    CHECK(s.treesNear(95, 50, 300).empty() && s.broadTrees().near() + s.broadTrees().far() == 5 && s.broadTrees().near() > 0);
+    CHECK(s.palms().near() + s.palms().far() == 2 && s.meshes() == meshes + 6);
+    CHECK(frame(e).size() > 0);
+    CHECK(s.treesNear(95, 50, 20).empty() && s.broadTrees().near() + s.broadTrees().far() < 5);
+}
+
 void testTrees(StrataEngine* e) {
     World w;
     Stream s(e, w.manifest, kStart, config(60), w.source());
@@ -929,6 +975,7 @@ void testHoliday(StrataEngine* e) {
 int main() {
     testConifers();
     testPalmShape();
+    testBroadTreeShape();
     bool have = false;
     {
         Engine probe;   // a context is current for the engine made last, so none is kept while another is in use
@@ -957,6 +1004,7 @@ int main() {
     group(testAbandon);
     group(testTrees);
     group(testPalms);
+    group(testBroadTrees);
     group(testPendingAndFailed);
     group(testRestart);
     group(testWideViewFits);
