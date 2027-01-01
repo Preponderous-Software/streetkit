@@ -87,7 +87,13 @@ def test_a_walled_terrace_has_a_way_in_at_the_middle():
     assert not ((-front[:, 2] > 13.8) & (-front[:, 2] < 16.2)).any()
 
 
-@pytest.mark.parametrize("kind, height", [("hedge", 1.1), ("parasol", 2.75), ("lamp", 2.58), ("lounger", 0.85), ("cabana", 3.0), ("bed", 0.18), ("paving", 0.15), ("table", 0.85)])
+def test_a_hedge_has_leaves_on_its_long_sides_and_none_far_off_it():
+    _, at, _, _ = drawn(box(2, 8), {"building": "hedge"})
+    assert 1.02 < at[:, 1].max() < 1.2 and at[:, 0].min() > -0.2 and at[:, 0].max() < 2.2
+    assert 4 * 100 < len(at) < 4 * 300
+
+
+@pytest.mark.parametrize("kind, height", [("parasol", 2.75), ("lamp", 2.58), ("lounger", 0.85), ("cabana", 3.0), ("bed", 0.18), ("paving", 0.15), ("table", 0.85)])
 def test_garden_things_stand_on_their_outline(kind, height):
     _, at, _, _ = drawn(box(2, 2), {"building": kind})
     assert at[:, 1].max() == pytest.approx(height) and at[:, 0].min() > -0.01 and at[:, 0].max() < 2.01
