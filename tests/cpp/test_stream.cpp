@@ -534,7 +534,30 @@ void testPlantLook() {
     CHECK(w.due(0, 0, 100));
 }
 
-// Broad evergreens are three instanced meshes however many there are, beside the palms' three.
+// A tree much wider than usual has a mesh of its own, with its crown up on long limbs, and costs no more than two balls of leaves.
+void testSpreadingTreeShape() {
+    Tree t{10, 2, 20, 14, 12, 0.1f, 0.4f, 0.1f};
+    t.shape = TreeShape::Evergreen;
+    CHECK(broadTreeOf(t, 0, 0).spreading());
+    t.crown = 6;
+    CHECK(!broadTreeOf(t, 0, 0).spreading());
+    const PlantMesh near = spreadNearMesh(), far = spreadFarMesh();
+    CHECK(near.triangles() < 2 * 16 * 24 * 2 && far.triangles() < 16 * 24 * 2 / 6);
+    for (const PlantMesh* m : {&near, &far}) {
+        float low = 1, high = 0, wide = 0, lowLeaf = 1;
+        for (size_t i = 0; i < m->positions.size(); i += 3) {
+            const float out = std::hypot(m->positions[i], m->positions[i + 2]);
+            wide = std::max(wide, out);
+            low = std::min(low, m->positions[i + 1]);
+            high = std::max(high, m->positions[i + 1]);
+            if (out > 0.8f) lowLeaf = std::min(lowLeaf, m->positions[i + 1]);
+        }
+        CHECK(low == 0 && high > 0.9f && high < 1.1f && wide > 0.85f && wide < 1.2f && lowLeaf > 0.5f);
+        for (uint32_t i : m->indices) CHECK(i < m->positions.size() / 3);
+    }
+}
+
+// Broad evergreens are five instanced meshes however many there are, beside the palms' three.
 void testBroadTrees(StrataEngine* e) {
     World w;
     const TileSource plain = w.source();
@@ -547,7 +570,7 @@ void testBroadTrees(StrataEngine* e) {
     if (!plantMeshesSupported()) return;
     const int meshes = s.meshes();
     CHECK(s.treesNear(95, 50, 300).empty() && s.broadTrees().near() + s.broadTrees().far() == 5 && s.broadTrees().near() > 0);
-    CHECK(s.palms().near() + s.palms().far() == 2 && s.meshes() == meshes + 6);
+    CHECK(s.palms().near() + s.palms().far() == 2 && s.meshes() == meshes + 8);
     CHECK(frame(e).size() > 0);
     CHECK(s.treesNear(95, 50, 20).empty() && s.broadTrees().near() + s.broadTrees().far() < 5);
 }
@@ -1028,6 +1051,7 @@ int main() {
     testConifers();
     testPalmShape();
     testBroadTreeShape();
+    testSpreadingTreeShape();
     testPlantLook();
     bool have = false;
     {
