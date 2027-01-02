@@ -10,7 +10,7 @@ import numpy as np
 
 from .buildings import MAX_PITCH, STOREY, Builder, Look, footprint_rects, parse_colour, pick, windows
 from .buildings import draw as draw_building
-from . import tropical_bungalows as bungalows, tropical_garden as garden, tropical_hotels as hotels
+from . import tropical_bungalows as bungalows, tropical_bushes as bushes, tropical_garden as garden, tropical_hotels as hotels
 
 WALLS = [(244, 240, 230), (238, 228, 208), (230, 216, 190), (246, 243, 238), (224, 206, 176), (236, 222, 204)]
 ROOFS = [(118, 84, 62), (134, 98, 72), (96, 72, 58), (78, 108, 86), (92, 120, 98), (98, 118, 134), (112, 130, 142)]
@@ -34,7 +34,7 @@ def settle(plan, tags: dict) -> None:
     """Gives a low building a hipped roof where neither the lidar nor the map says what it has."""
     if bungalows.settle(plan, tags) or hotels.settle(plan, tags):
         return
-    if tags.get("building") in garden.KINDS:
+    if tags.get("building") in garden.KINDS + bushes.KINDS:
         plan.special, plan.style, plan.source = tags["building"], "garden", "tags"
         plan.steps, plan.towers = [], []
         return
@@ -119,6 +119,6 @@ def draw(mesh, plan, look: Look, party, street_side) -> None:
         hotels.draw(mesh, plan, look)
         return
     if plan.style == "garden":
-        garden.draw(mesh, plan, plan.special, f"{plan.ring[0][0]:.1f}")
+        (bushes if plan.special in bushes.KINDS else garden).draw(mesh, plan, plan.special, f"{plan.ring[0][0]:.1f}")
         return
     draw_building(mesh, plan, look, party, street_side, facade=bungalows.round_lanais if plan.special == ROUND else lanai)
