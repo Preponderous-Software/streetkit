@@ -128,7 +128,7 @@ inline void addBroadLeaves(PlantMesh& m, int count, float length, float width, f
 }
 
 // Bark, divided by an ordinary crown's colour, which the copy's tint multiplies back.
-constexpr std::array<float, 3> kBroadBark = {1.75f, 0.50f, 1.75f};
+constexpr std::array<float, 3> kBroadBark = {1.10f, 0.52f, 1.02f};
 
 // A limb from one point to another.
 inline void addBroadLimb(PlantMesh& m, int sides, const std::array<float, 3>& from, const std::array<float, 3>& to, float thick, float thin) {

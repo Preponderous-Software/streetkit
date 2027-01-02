@@ -27,7 +27,7 @@ inline SpreadPad spreadPad(int i) {
 }
 
 // Bark, divided by an ordinary crown's colour, which the copy's tint multiplies back.
-constexpr std::array<float, 3> kSpreadBark = {1.45f, 0.44f, 1.5f};
+constexpr std::array<float, 3> kSpreadBark = {0.92f, 0.46f, 0.88f};
 
 // A limb from one point to another, round enough at a distance and open at its ends.
 inline void addSpreadLimb(PlantMesh& m, int sides, const std::array<float, 3>& from, const std::array<float, 3>& to, float thick, float thin) {

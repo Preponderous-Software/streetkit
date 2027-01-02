@@ -30,8 +30,8 @@ PALM_HEIGHT, TREE_HEIGHT = 11.0, 7.0          # metres, where nothing says
 PALM_CROWN = (2.1, 3.3)                       # the radius of a palm's crown, whatever the survey took for it
 BROAD_CROWN, BROAD_SEEN = 0.36, 0.28          # and a broad tree's at least this share of its height, where nobody saw it and where the survey did
 ROW_SPACING_M = 7.0                           # between the trees of a mapped row
-PALM_GREENS = [(104, 134, 58), (116, 144, 62), (96, 126, 56), (124, 146, 72), (108, 140, 70)]
-BROAD_GREENS = [(82, 130, 58), (94, 142, 64), (76, 122, 60), (100, 148, 68), (90, 134, 54), (108, 146, 70)]
+PALM_GREENS = [(114, 134, 62), (126, 144, 68), (106, 126, 60), (132, 146, 76), (118, 140, 74)]
+BROAD_GREENS = [(106, 126, 78), (116, 136, 84), (100, 120, 80), (122, 142, 88), (112, 130, 74), (126, 140, 88)]
 
 
 def named_shape(tags: dict) -> int | None:
