@@ -12,7 +12,7 @@ namespace streetkit {
 
 constexpr float kSpreadShare = 0.6f;        // a crown with at least this share of the tree's height for its radius is a spreading one
 constexpr float kSpreadRadius = 9.0f;       // metres: and none narrower than this
-constexpr float kSpreadDetail = 140.0f;     // metres: nearer ones have limbs and pads, which show from far
+constexpr float kSpreadDetail = 110.0f;     // metres: nearer ones have limbs and pads, which show from far
 constexpr int kSpreadPads = 12, kSpreadLeaves = 24;   // pads of leaves, and the sprays that stand out of each
 
 // A flat pad of the crown: where its middle is, and how wide and how thick it is. The tree is one crown radius wide and one metre tall.

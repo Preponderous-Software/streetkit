@@ -24,7 +24,7 @@ SAME_WAY = 0.8                 # the cosine of the turn from one piece to the ne
 LEAFY_SHARE = 0.05             # of its cells
 PIECE_M = 7.0                  # it is drawn in straight pieces about this long
 EDGE_M, THIN_M = 1.0, 0.9      # a hedge is drawn so much narrower than the survey has it, and no narrower than that
-STEP_M, LEAVES = 3.5, 1        # its top rises and falls this often, and it has so many leaves a metre on each side
+STEP_M, LEAVES = 4.5, 0.6        # its top rises and falls this often, and it has so many leaves a metre on each side
 
 BODY, LEAF = (118, 152, 78), ((126, 166, 78), (158, 192, 102))
 

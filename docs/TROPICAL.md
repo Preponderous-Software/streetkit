@@ -94,10 +94,10 @@ tree)*, Species Profiles for Pacific Island Agroforestry (2006).
 
 | | Triangles |
 | --- | --- |
-| A broad tree within 70 m | 860 |
+| A broad tree within 45 m | 1,100 |
 | One further off | 96 |
 | The blossoms, within 150 m | 168 |
-| A spreading tree within 70 m | 1,198 |
+| A spreading tree within 110 m | 1,198 |
 | One further off | 72 |
 | The balls an older Strata draws | 1,536 and a trunk |
 
