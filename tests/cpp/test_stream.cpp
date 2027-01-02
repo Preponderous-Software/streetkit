@@ -569,7 +569,7 @@ void testBroadTrees(StrataEngine* e) {
     CHECK(s.update(95, 50, 2, 0));                             // tile 0: 3 trees, tile 1: 4 trees, one a palm in each
     if (!plantMeshesSupported()) return;
     const int meshes = s.meshes();
-    CHECK(s.treesNear(95, 50, 300).empty() && s.broadTrees().near() + s.broadTrees().far() == 5 && s.broadTrees().near() > 0);
+    CHECK(s.treesNear(95, 60, 300).empty() && s.broadTrees().near() + s.broadTrees().far() == 5 && s.broadTrees().near() > 0);
     CHECK(s.palms().near() + s.palms().far() == 2 && s.meshes() == meshes + 8);
     CHECK(frame(e).size() > 0);
     CHECK(s.treesNear(95, 50, 20).empty() && s.broadTrees().near() + s.broadTrees().far() < 5);
