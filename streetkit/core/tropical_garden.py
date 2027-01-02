@@ -18,7 +18,7 @@ BOLLARD = (62, 58, 52)
 BUSHES = [((196, 176, 66), (92, 128, 50), (206, 126, 52)), ((170, 58, 44), (96, 112, 46), (206, 150, 60)), ((150, 166, 92), (112, 140, 66), (196, 200, 140)),
           ((74, 116, 50), (92, 136, 58), (60, 100, 46)), ((84, 124, 54), (206, 70, 96), (70, 110, 48))]      # croton, dracaena, hibiscus
 TIS = [(150, 42, 48), (112, 36, 52), (106, 134, 56), (172, 66, 58)]
-BUSH_LEAVES = 30
+BUSH_LEAVES = 22
 MULCH, EDGING, PAVING = (84, 56, 46), (138, 92, 76), (186, 166, 150)
 WOOD, WICKER, TABLE_LEG = (204, 176, 138), (190, 158, 118), (70, 66, 64)
 POST, ROPE, ROPE_POST = (74, 96, 84), (206, 198, 180), 0.62          # the last in metres
@@ -68,7 +68,7 @@ def _bush(b: Builder, at, g: float, r: float, high: float, colours, turn: float)
         up = (k + 0.5) / BUSH_LEAVES                                                  # 0 at the ground, 1 at the top
         a, lean = turn + 2.39996 * k, 0.15 + 1.25 * up                                # golden-angle steps; the top ones stand upright
         d, side = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
-        long, wide = r * (0.72 - 0.16 * up), r * 0.19
+        long, wide = r * (0.72 - 0.16 * up), r * 0.23
         foot, y0 = at + d * r * 0.42 * (1 - up), g + high * (0.06 + 0.5 * up)
         mid, tip = foot + d * long * 0.5 * np.cos(lean), foot + d * long * np.cos(lean * 0.8)
         y1, y2 = y0 + long * 0.55 * np.sin(lean), min(y0 + long * 0.85 * np.sin(lean), g + high)
