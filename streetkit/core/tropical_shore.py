@@ -139,7 +139,7 @@ def shore_of(area, dem) -> Shore | None:
     steep = np.clip((slope - LAVA_FROM) / (LAVA_FULL - LAVA_FROM), 0.0, 1.0) * (inland <= LAVA_REACH_M) * ~water
     # One steep cell is the face of a wall or a dune: a rocky shore has many together.
     dense = mean_near(steep, max(1, int(round(16.0 / grid.cell))))
-    rocky = np.clip((dense - 0.16) / 0.22, 0.0, 1.0)
+    rocky = np.clip((dense - 0.09) / 0.13, 0.0, 1.0)
     rock = rocky > 0.5
     rock_near = distance_to(rock, grid.cell, 2 * ROCK_REEF_M) if rock.any() else np.full(water.shape, 2 * ROCK_REEF_M)
     return Shore(grid.field(offshore), grid.field(inland), grid.field(rocky), grid.field(rock_near), grid.field(waves), area.bounds())

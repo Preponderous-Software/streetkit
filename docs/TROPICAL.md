@@ -162,6 +162,7 @@ Hotels are drawn from these (`streetkit/core/tropical_hotels.py`):
 |---|---|
 | `lanai=open` | a lanai a storey along the long walls, 1.5 m deep inside the outline, with a railing, and walls between the rooms out to its edge |
 | `lanai=band` | the same behind solid pale parapets that run unbroken |
+| `lanai=glass` | the same behind dark glass |
 | `lanai:ends=yes` | lanais on the short walls too, which are plain otherwise, with one window a storey |
 | `building:levels` | the storeys, where that makes each 2.5 to 3.4 m high; otherwise they are counted from the height |
 | `height`, `roof:height`, `roof:shape=hipped` | as they say; without `height` the lidar's, with its higher blocks |

@@ -25,6 +25,7 @@ DEPTHS = (LANAI_M, 1.0, 0.6)  # what is tried where an outline is too crooked fo
 LOBBY_M = 3.6                 # the ground floor
 STOREY_M = 2.85               # the others, where the levels do not say
 LIKELY_M = (2.5, 3.4)
+HOUSE_M = 8.0                 # up to this eave it is a house of flats, with lanais on the ground floor too
 SLAB_M = 0.3
 TOP_M = 0.5                   # the edge of the roof
 PARAPET_M = 0.7
@@ -39,6 +40,8 @@ EDGE_M, EDGE_SHARE = 3.0, 0.7    # a "treetop" this near to a hotel's wall and t
 ROOMS_ABOVE_M = 5.0           # a block standing this much above the roof has storeys of its own
 RECESS = (74, 82, 88)         # as tropical_buildings.RECESS: an app lights it at night
 RAILING = (142, 150, 150)     # glass and metal, with the shade behind it
+SMOKED = (70, 78, 84)         # dark glass
+KINDS = ("open", "band", "glass")
 QUAD = [(0, 1, 2), (0, 2, 3)]
 
 
@@ -47,13 +50,14 @@ class Hotel:
     band: bool
     ends: bool
     levels: float | None
+    railing: tuple = RAILING
 
 
 def settle(plan, tags: dict) -> bool:
     """Makes the plan of a footprint a hotel's. False when the map does not say what its lanais are like."""
-    if tags.get("lanai") not in ("open", "band"):
+    if tags.get("lanai") not in KINDS:
         return False
-    plan.special = Hotel(tags["lanai"] == "band", tags.get("lanai:ends") == "yes", parse_length(tags.get("building:levels")))
+    plan.special = Hotel(tags["lanai"] == "band", tags.get("lanai:ends") == "yes", parse_length(tags.get("building:levels")), SMOKED if tags["lanai"] == "glass" else RAILING)
     height, rise = parse_length(tags.get("height")), parse_length(tags.get("roof:height")) or 0.0
     if height:                                     # what the map's own file says wins: it was measured for this outline
         plan.eave, plan.steps, plan.towers, plan.source = height - rise, [], [], "tags"
@@ -71,7 +75,7 @@ def with_edges(built, osm, lidar):
     rim of a tower for a row of palms as high as the tower."""
     edges = []
     for f in osm.areas:
-        if f.tags.get("lanai") in ("open", "band") and f.rings:
+        if f.tags.get("lanai") in KINDS and f.rings:
             rings = [clean_ring(r) for r in f.rings]
             inside = lidar.cells_in(rings[0])[2]
             if len(inside):
@@ -93,7 +97,7 @@ def with_edges(built, osm, lidar):
 
 def draw(mesh, plan, look: Look) -> None:
     b, g, top = Builder(mesh), plan.ground, plan.ground + plan.eave
-    _block(b, plan.ring, plan.holes, plan.base, g, top, look, plan.special, LOBBY_M)
+    _block(b, plan.ring, plan.holes, plan.base, g, top, look, plan.special, LOBBY_M if plan.eave > HOUSE_M else 0.0)
     _roof(b, plan, top, look)
     for corners, high in plan.steps:
         ring = clean_ring(corners)
@@ -173,7 +177,7 @@ def _block(b: Builder, ring, holes, base: float, foot: float, top: float, look: 
         j = (i + 1) % len(ring)
         edge, wall = (ring[i], ring[j]), (walls[i], walls[j])
         if lanais and depth:
-            _lanais(b, edge, wall, floors, storey, look, hotel.band)
+            _lanais(b, edge, wall, floors, storey, look, hotel)
             _fins(b, edge, wall, (before, after), base if lobby else foot, top - TOP_M, look, hotel.band)
             if lobby:
                 b.wall(*wall, foot + 0.2, foot + min(2.9, lobby - 0.4), RECESS, push=0.03)
@@ -182,18 +186,18 @@ def _block(b: Builder, ring, holes, base: float, foot: float, top: float, look: 
             _end_windows(b, edge, floors)
 
 
-def _lanais(b: Builder, edge, wall, floors, storey: float, look: Look, band: bool) -> None:
+def _lanais(b: Builder, edge, wall, floors, storey: float, look: Look, hotel: Hotel) -> None:
     """Along one wall, on every floor: the glass of the rooms, the floor of the lanai and what stands at its edge."""
     (p, q), (a, c) = edge, wall
     for y in floors:
         b.wall(a, c, y + 0.05, y + storey - SLAB_M - 0.05, RECESS, push=0.03)
         b.face([b.p(a, y - SLAB_M), b.p(c, y - SLAB_M), b.p(q, y - SLAB_M), b.p(p, y - SLAB_M)], QUAD, look.trim, (0, -1, 0))
         b.face([b.p(a, y), b.p(c, y), b.p(q, y), b.p(p, y)], QUAD, look.trim, (0, 1, 0))
-        if band:
+        if hotel.band:
             b.wall(p, q, y - SLAB_M, y + RAIL_M, look.wall)
         else:
             b.wall(p, q, y - SLAB_M, y + 0.08, look.wall)
-            b.wall(p, q, y + 0.08, y + RAIL_M, RAILING, push=-0.06)
+            b.wall(p, q, y + 0.08, y + RAIL_M, hotel.railing, push=-0.06)
 
 
 def _fins(b: Builder, edge, wall, joined, y0: float, y1: float, look: Look, band: bool) -> None:
