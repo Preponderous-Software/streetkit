@@ -126,3 +126,9 @@ def test_a_hedge_goes_on_under_a_tree_and_not_across_open_ground():
     assert not hedges(s.lidar(), nowhere)                      # two bushes
     s.monkeypod(30, 32, 3.9, 6.0)
     assert sum(h.long for h in hedges(s.lidar(), nowhere)) == pytest.approx(24, abs=2.5)
+
+
+def test_a_palm_in_a_road_is_left_out():
+    s = Survey()
+    s.palm(60, 60)
+    assert not planted(s, on_road=lambda e, n: abs(e - 260) < 2) and len(planted(s)) == 1

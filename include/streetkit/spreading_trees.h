@@ -11,8 +11,8 @@
 namespace streetkit {
 
 constexpr float kSpreadShare = 0.6f;        // a crown with at least this share of the tree's height for its radius is a spreading one
-constexpr float kSpreadRadius = 7.5f;       // metres: and none narrower than this
-constexpr int kSpreadPads = 12, kSpreadLeaves = 20;   // pads of leaves, and the sprays that stand out of each
+constexpr float kSpreadRadius = 9.0f;       // metres: and none narrower than this
+constexpr int kSpreadPads = 12, kSpreadLeaves = 24;   // pads of leaves, and the sprays that stand out of each
 
 // A flat pad of the crown: where its middle is, and how wide and how thick it is. The tree is one crown radius wide and one metre tall.
 struct SpreadPad {
@@ -46,13 +46,13 @@ inline void addSpreadLimb(PlantMesh& m, int sides, const std::array<float, 3>& f
 
 // The lumpy lens of one pad: lit above, dark below.
 inline void addSpreadPad(PlantMesh& m, const SpreadPad& p, int around, int part) {
-    const uint32_t top = m.vertex({p.x, p.y + p.thick, p.z}, {0, 1, 0}, {1.32f, 1.27f, 1.2f}), under = m.vertex({p.x, p.y - 0.45f * p.thick, p.z}, {0, -1, 0}, {0.85f, 0.85f, 0.85f});
+    const uint32_t top = m.vertex({p.x, p.y + p.thick, p.z}, {0, 1, 0}, {1.15f, 1.02f, 1.1f}), under = m.vertex({p.x, p.y - 0.45f * p.thick, p.z}, {0, -1, 0}, {0.85f, 0.85f, 0.85f});
     const uint32_t ring = under + 1, n = static_cast<uint32_t>(around);
     for (int row = 0; row < 2; ++row)
         for (int k = 0; k < around; ++k) {
-            const float a = 6.2831853f * static_cast<float>(k) / static_cast<float>(around), lump = 0.72f + 0.48f * std::fabs(std::sin(7.3f * static_cast<float>(part) + 2.7f * static_cast<float>(k)));
-            const float r = p.wide * lump * (row ? 1.0f : 0.62f), y = row ? p.y + 0.25f * p.thick * (lump - 1.0f) : p.y + 0.78f * p.thick * lump, light = (row ? 0.95f : 1.2f) * (0.72f + 0.3f * lump);
-            m.vertex({p.x + r * std::cos(a), y, p.z + r * std::sin(a)}, {std::cos(a), row ? 0.5f : 1.6f, std::sin(a)}, {light, light, light});
+            const float a = 6.2831853f * static_cast<float>(k) / static_cast<float>(around), lump = (k % 2 ? 0.72f : 0.98f) + 0.26f * std::fabs(std::sin(7.3f * static_cast<float>(part) + 2.7f * static_cast<float>(k)));
+            const float r = p.wide * lump * (row ? 1.0f : 0.62f), y = row ? p.y + 0.25f * p.thick * (lump - 1.0f) : p.y + 0.78f * p.thick * lump, light = (row ? 0.9f : 1.1f) * (0.72f + 0.3f * lump);
+            m.vertex({p.x + r * std::cos(a), y, p.z + r * std::sin(a)}, {std::cos(a), row ? 0.5f : 1.6f, std::sin(a)}, {light, 0.86f * light, light});
         }
     for (uint32_t k = 0; k < n; ++k) {
         const uint32_t a = ring + k, b = ring + (k + 1) % n;
@@ -67,9 +67,9 @@ inline void addSpreadLeaves(PlantMesh& m, const SpreadPad& p, int part) {
     for (int i = 0; i < kSpreadLeaves; ++i) {
         const float a = 2.39996f * static_cast<float>(i) + static_cast<float>(part), rim = 0.50f + 0.50f * std::fabs(std::sin(3.7f * static_cast<float>(i + part)));
         const std::array<float, 3> out = {std::cos(a), 0, std::sin(a)}, side = {-out[2], 0, out[0]};
-        const float x = p.x + p.wide * rim * out[0], z = p.z + p.wide * rim * out[2], y = p.y + p.thick * 0.95f * (1.05f - rim * rim), long_ = 0.085f, wide = 0.022f;
-        const float light = 1.25f + 0.5f * std::fabs(std::sin(1.9f * static_cast<float>(i) + static_cast<float>(part)));
-        const std::array<float, 3> rgb = {light * 1.12f, light * 1.05f, light}, n = {0.4f * out[0], 1, 0.4f * out[2]};
+        const float x = p.x + p.wide * rim * out[0], z = p.z + p.wide * rim * out[2], y = p.y + p.thick * 0.95f * (0.95f - rim * rim), long_ = 0.07f, wide = 0.016f;
+        const float light = 1.0f + 0.45f * std::fabs(std::sin(1.9f * static_cast<float>(i) + static_cast<float>(part)));
+        const std::array<float, 3> rgb = {light * 1.1f, light * 0.9f, light}, n = {0.4f * out[0], 1, 0.4f * out[2]};
         const uint32_t foot = m.vertex({x, y, z}, n, rgb), left = m.vertex({x + 0.5f * long_ * out[0] + wide * side[0], y + 0.025f, z + 0.5f * long_ * out[2] + wide * side[2]}, n, rgb),
                        tip = m.vertex({x + long_ * out[0], y - 0.01f, z + long_ * out[2]}, n, rgb), right = m.vertex({x + 0.5f * long_ * out[0] - wide * side[0], y + 0.025f, z + 0.5f * long_ * out[2] - wide * side[2]}, n, rgb);
         m.quad(foot, left, tip, right);
@@ -98,7 +98,7 @@ inline PlantMesh spreadNearMesh() {
         addSpreadLimb(m, 4, from, {p.x, p.y, p.z}, 0.020f, 0.008f);
     }
     for (int i = 0; i < kSpreadPads; ++i) {
-        addSpreadPad(m, spreadPad(i), 8, i);
+        addSpreadPad(m, spreadPad(i), 10, i);
         addSpreadLeaves(m, spreadPad(i), i);
     }
     return m;

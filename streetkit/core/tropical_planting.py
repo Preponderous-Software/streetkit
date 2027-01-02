@@ -9,7 +9,7 @@ from . import tropical_hedges
 from .buildings import parse_length
 from .mesh import points_in_ring
 from .tropical_crowns import crowns
-from .tropical_trees import named_shape, tree
+from .tropical_trees import WIDEST_PALM_M, named_shape, tree
 from .trees import PALM, mapped_height
 
 OWN_M, OWN_SHARE = 4.0, 0.6          # a mapped tree this near the middle of a crown, or within this share of its radius, is that tree
@@ -43,8 +43,8 @@ class Roofs:
 
 
 def trees(ground, lidar, mapped: list, built, on_road) -> list[tuple]:
-    """A Tile's trees: first the map's (`mapped`, features), with the crowns the survey saw over them, then the others. Of a crown over a
-    road the trunk stands beside it."""
+    """A Tile's trees: first the map's (`mapped`, features), with the crowns the survey saw over them, then the others. Of a wide crown
+    over a road the trunk stands beside it."""
     spots = np.array([f.point for f in mapped], float).reshape(-1, 2)
     seen: dict = {}
     rest = []
@@ -70,6 +70,8 @@ def _foot(crown, on_road) -> tuple | None:
     """Where the trunk stands: under the middle, or the nearest place under the crown that is not in a road."""
     if not on_road(crown.east, crown.north):
         return crown.east, crown.north
+    if crown.radius <= WIDEST_PALM_M:                 # a palm stands under its crown: one in a road is not there
+        return None
     away = np.hypot(*(crown.cells - (crown.east, crown.north)).T)
     for east, north in crown.cells[np.argsort(away, kind="stable")]:
         if not on_road(east, north):

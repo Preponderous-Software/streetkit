@@ -70,8 +70,8 @@ split returns sees holes in such a crown, several tops, and narrow crowns round 
 3. A crown more than 1.7 times as long as it is wide, or wider than 30 m, is cut across until its parts are not.
 4. A scrap at the rim of a higher, wider crown is part of it.
 
-The tree is drawn as wide as its cells are many. A mapped tree takes the crown over it. A trunk whose middle is in a road stands at the
-nearest place under the crown that is not.
+The tree is drawn as wide as its cells are many. A mapped tree takes the crown over it. Where the middle of a wide crown is in a road, the trunk
+stands at the nearest place under it that is not; a narrow crown there is left out.
 
 ## Hedges
 
@@ -79,7 +79,7 @@ Where the lidar has a strip 0.8 to 3.5 m high, up to 6 m across and at least 9 m
 (`streetkit/core/tropical_hedges.py`), a metre narrower than the cells it touches. It must have some split returns (a wall has none), an
 even height (0.45 m of spread a piece) and pieces that run on in one direction (scrub does not), and keep off roads and footprints.
 Parts in one line with trees over the gap between them, up to 12 m, are one hedge.
-About 12 triangles a metre.
+About 7 triangles a metre.
 
 ## Broad trees
 
@@ -87,7 +87,7 @@ The others are drawn the same way (`include/streetkit/broad_trees.h`): a trunk t
 out of it. One in three of those under 8 m is in flower, in the colours of plumeria, bougainvillea, pink shower, poinciana or golden
 shower. Which ones, and in which colour, goes by their place: it is not surveyed. They take five meshes.
 
-A crown with a radius of 7.5 m or more and at least 0.6 of the height is a spreading tree, as a monkeypod (*Samanea saman*) is: a short
+A crown with a radius of 9 m or more and at least 0.6 of the height is a spreading tree, as a monkeypod (*Samanea saman*) is: a short
 trunk, long limbs and flat pads of leaves with sky between them (`include/streetkit/spreading_trees.h`). The size of each is the
 survey's; that it is a monkeypod is a guess. Staples and Elevitch describe the species' wide umbrella of a crown in *Samanea saman (rain
 tree)*, Species Profiles for Pacific Island Agroforestry (2006).
@@ -97,7 +97,7 @@ tree)*, Species Profiles for Pacific Island Agroforestry (2006).
 | A broad tree within 70 m | 860 |
 | One further off | 96 |
 | The blossoms, within 150 m | 168 |
-| A spreading tree within 70 m | 1,006 |
+| A spreading tree within 70 m | 1,198 |
 | One further off | 72 |
 | The balls an older Strata draws | 1,536 and a trunk |
 
