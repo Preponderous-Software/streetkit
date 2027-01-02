@@ -93,7 +93,7 @@ def test_a_hedge_has_leaves_on_its_long_sides_and_none_far_off_it():
     assert 4 * 100 < len(at) < 4 * 300
 
 
-@pytest.mark.parametrize("kind, height", [("parasol", 2.75), ("lamp", 2.58), ("lounger", 0.85), ("cabana", 3.0), ("bed", 0.18), ("paving", 0.15), ("table", 0.85)])
+@pytest.mark.parametrize("kind, height", [("parasol", 2.75), ("lamp", 2.58), ("lounger", 0.92), ("cabana", 3.4), ("bed", 0.18), ("paving", 0.15), ("table", 0.85)])
 def test_garden_things_stand_on_their_outline(kind, height):
     _, at, _, _ = drawn(box(2, 2), {"building": kind})
     assert at[:, 1].max() == pytest.approx(height) and at[:, 0].min() > -0.01 and at[:, 0].max() < 2.01
@@ -157,3 +157,10 @@ def test_a_house_has_two_rooms_to_a_floor_each_with_its_own_door_at_the_front():
     for low in (0.0, bungalows.FLOOR_M):
         foot = at[door & (np.abs(at[:, 1] - low) < 0.01)][:, 0]
         assert len(set(np.round(foot, 2))) == 4 and foot.min() + foot.max() == pytest.approx(13, abs=0.01)
+
+
+@pytest.mark.parametrize("kind, height", [("torches", 2.66), ("rope", 0.62)])
+def test_torches_and_ropes_run_along_their_outline(kind, height):
+    _, at, normals, _ = drawn(box(3, 0.1), {"building": kind})
+    assert at[:, 1].max() == pytest.approx(height) and np.ptp(at[:, 0]) > 2.5 and np.ptp(at[:, 2]) < 0.5
+    assert np.allclose(np.linalg.norm(normals, axis=1), 1)

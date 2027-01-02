@@ -260,7 +260,12 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
                 continue
         if area.style == "tropical":
             rgb = tropical.way_colour(f.tags, is_path)
-        for quad in ribbon_quads(f.line, width):
+            if not is_path:
+                width = parse_length(f.tags.get("width")) or tropical.way_width(f.tags, width)
+        pieces = [(quad, lift, rgb) for quad in ribbon_quads(f.line, width)]
+        if area.style == "tropical" and rgb == tropical.ROAD:      # lower than the road, so that it runs under the ones it meets
+            pieces += [(quad, tropical.GUTTER_LIFT, tropical.GUTTER) for quad in tropical.gutter_quads(f.line, width)]
+        for quad, lift, rgb in pieces:
             ce, cn = np.mean(quad, axis=0)
             key = _inside(float(ce), float(cn), area, keys)
             if key is None:

@@ -116,6 +116,7 @@ build reads beside the sample (a way with the same id takes the place of the map
 | `building=bungalow`, `roof:shape=flat`, `roof:direction` | a covered lanai on posts; with `lanai=walled`, a dining terrace behind a low timber wall |
 | `building=*`, `lanai=round` | a tower with half-round balconies |
 | `building=hedge`, `parasol`, `lamp`, `lounger`, `cabana`, `table`, `planter` | what stands about a pool |
+| `building=rope`, `torches` | a rope between two posts, along the long side of its outline; two torches leaning across each other |
 | `building=bed`, `shrub`, `paving`, `pathlight` | a garden: a bed of dark mulch with an edging, a bush or a ti plant, a paved terrace, a low light beside a path |
 
 Hotels are drawn from these (`streetkit/core/tropical_hotels.py`):

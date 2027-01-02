@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .buildings import Builder, inset_ring, triangulate
-from .mesh import clean_ring, points_in_ring, signed_area
+from .mesh import clean_ring, points_in_ring, ribbon_stations, signed_area
 from .terrain import value_noise
 from .tropical_shore import SAND, Field, Grid, Shore, distance_to, mean_near, mix, mottle, paint_shore, shore_of, step, under_water, without_waves
 
@@ -19,10 +19,10 @@ DRY_GRASS, DRY_PALE = (186, 160, 98), (206, 184, 126)      # the slopes in the d
 DRY_SCRUB = (128, 122, 72)
 GULCH = (104, 118, 62)        # what grows where water runs
 EARTH = (150, 92, 62)         # red-brown soil: tracks, and between rows of coffee
-LAWN, LAWN_PALE = (98, 132, 66), (126, 154, 84)
-LAWN_DRY = (152, 156, 96)     # where the sun and feet have thinned it
-FAIRWAY, FAIRWAY_STRIPE = (104, 142, 76), (118, 154, 86)
-GREEN = (130, 168, 100)
+LAWN, LAWN_PALE = (150, 155, 98), (168, 170, 114)   # Strata darkens what is dark: these come out a good deal deeper
+LAWN_DRY = (176, 172, 124)    # where the sun and feet have thinned it
+FAIRWAY, FAIRWAY_STRIPE = (142, 158, 98), (156, 169, 108)
+GREEN = (150, 176, 116)
 BUNKER = (240, 226, 190)
 POND = (62, 112, 108)
 WOOD = (74, 106, 52)
@@ -35,8 +35,14 @@ POOL_DECK = (196, 178, 160)
 POOL_DECK_M = 2.6             # metres of deck round a pool
 POOL_LIFT = 0.14
 EDGE_CELLS = 1.0              # the colours of two areas run into each other over this many cells to each side of the edge
-ROAD = (112, 108, 104)
-WALK = (206, 194, 174)        # paths of pale concrete
+ROAD = (156, 146, 133)        # asphalt bleached by the sun
+GUTTER = (196, 176, 152)      # the concrete along its edges
+GUTTER_M = 0.45
+GUTTER_LIFT = 0.07            # metres above the ground
+WALK = (202, 188, 171)        # a path of concrete
+OLD_WALK = (160, 150, 134)    # and one that the map says nothing of: most are old, grey-brown and rough
+WALK_SURFACES = {"concrete", "paving_stones", "concrete:plates", "sett"}
+LANE_M = 3.3                  # metres to a lane of a road whose width the map leaves out
 ROOF_FROM_AFAR = (176, 162, 142)
 
 ROW_M = 6.0                   # metres between rows of coffee: a real row is narrower than two terrain samples can show
@@ -209,7 +215,27 @@ def way_colour(tags: dict, is_path: bool) -> tuple:
     surface = tags.get("surface")
     if surface in EARTH_SURFACES or (tags.get("highway") == "track" and surface is None):
         return EARTH
-    return SAND if surface == "sand" else WALK if is_path else ROAD
+    if not is_path:
+        return ROAD
+    return SAND if surface == "sand" else WALK if surface in WALK_SURFACES or tags.get("footway") == "sidewalk" else OLD_WALK
+
+
+def way_width(tags: dict, usual: float) -> float:
+    """A road's width where the map gives none: its lanes', if it counts them. A resort's service road is as wide as a street."""
+    lanes = tags.get("lanes", "")
+    return max(usual, int(lanes) * LANE_M) if lanes.isdigit() and 1 <= int(lanes) <= 8 else usual
+
+
+def gutter_quads(line: np.ndarray, width: float):
+    """A strip of concrete along each side of a road, in quads like mesh.ribbon_quads."""
+    stations = ribbon_stations(line)
+    if stations is None:
+        return
+    pts, side = stations
+    for edge in (-0.5 * width - GUTTER_M, 0.5 * width):
+        for i in range(len(pts) - 1):
+            yield (pts[i] + side[i] * (edge + GUTTER_M), pts[i] + side[i] * edge,
+                   pts[i + 1] + side[i + 1] * edge, pts[i + 1] + side[i + 1] * (edge + GUTTER_M))
 
 
 def pool_rings(osm) -> list:
