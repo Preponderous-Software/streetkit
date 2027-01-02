@@ -107,7 +107,7 @@ def test_a_pool_is_a_bright_sheet_in_a_pale_deck_and_a_track_is_earth():
     tiles, _ = build_tiles(coast(style="tropical"), coast_map(), Coast())
     mesh = tiles[(0, 0)].meshes["paths"]
     seen = {tuple(c) for c in mesh.colors}
-    assert {tropical.POOL, tropical.POOL_DECK, tropical.WALK, tropical.EARTH} <= seen
+    assert {tropical.POOL, tropical.POOL_DECK, tropical.OLD_WALK, tropical.EARTH} <= seen
     assert all(n[1] > 0.99 for n, c in zip(mesh.normals, mesh.colors) if c == tropical.POOL)
     assert len(mesh.positions) % 4 == 0 and len(mesh.indices) == len(mesh.positions) * 3 // 2      # all of it quads
 
@@ -227,3 +227,17 @@ def test_a_slanting_edge_of_an_area_is_a_blend_and_not_steps():
     near = (np.abs(above) < 2.0) & (east > 8.0) & (east < 52.0)
     assert share[near] == pytest.approx(0.5 + above[near] / 4.0, abs=1e-5)
     assert share[15, 15] == 1.0 and share[0, 0] == 0.0
+
+
+def test_a_road_is_as_wide_as_its_lanes_with_concrete_along_both_edges():
+    assert tropical.way_width({"lanes": "2"}, 4) == pytest.approx(6.6) and tropical.way_width({}, 4) == 4
+    assert tropical.way_width({"lanes": "2"}, 9) == 9 and tropical.way_width({"lanes": "many"}, 4) == 4
+    quads = np.array(list(tropical.gutter_quads(np.array([(0.0, 0.0), (10.0, 0.0)]), 6.0)))
+    off = np.abs(quads[..., 1])
+    assert off.min() == pytest.approx(3.0) and off.max() == pytest.approx(3.0 + tropical.GUTTER_M) and {1.0, -1.0} == set(np.sign(quads[..., 1]).ravel())
+
+
+def test_a_path_is_pale_only_where_it_is_new_concrete():
+    assert tropical.way_colour({"highway": "footway", "surface": "concrete"}, True) == tropical.WALK
+    assert tropical.way_colour({"highway": "footway", "footway": "sidewalk"}, True) == tropical.WALK
+    assert tropical.way_colour({"highway": "footway"}, True) == tropical.OLD_WALK

@@ -10,7 +10,8 @@ import numpy as np
 from .buildings import Builder, rotate, unrotate
 
 LEAVES, LEAVES_TOP = (62, 84, 44), (88, 116, 58)
-YELLOW, STRIPE, WHITE = (244, 176, 36), (250, 226, 170), (236, 234, 226)
+YELLOW, STRIPE, WHITE = (246, 200, 84), (252, 242, 214), (238, 236, 230)
+CANVAS = (226, 210, 180)      # what a lounger is strung with
 MINT, GLOBE = (168, 206, 198), (240, 240, 232)          # what is GLOBE lights at night (include/streetkit/night_glass.h)
 BOLLARD = (62, 58, 52)
 # What a garden's shrubs are: the colours of a bush's leaves, one leaf after another, and of a ti's.
@@ -20,6 +21,8 @@ TIS = [(150, 42, 48), (112, 36, 52), (106, 134, 56), (172, 66, 58)]
 BUSH_LEAVES = 22
 MULCH, EDGING, PAVING = (84, 56, 46), (138, 92, 76), (186, 166, 150)
 WOOD, WICKER, TABLE_LEG = (204, 176, 138), (190, 158, 118), (70, 66, 64)
+POST, ROPE, ROPE_POST = (74, 96, 84), (206, 198, 180), 0.62          # the last in metres
+TORCH_POLE, TORCH_HEAD = (112, 82, 58), (70, 62, 54)
 HEDGE_M = 1.1
 HEDGE_BODY, HEDGE_LEAF = (86, 120, 56), ((104, 142, 64), (134, 170, 84))
 HEDGE_LEAVES = 14            # of them a metre of each long side
@@ -130,13 +133,16 @@ def _pathlight(b, plan, at, g, key) -> None:
 
 
 def _lounger(b, plan, at, g, key) -> None:
-    """Its back is at the end the outline begins with."""
-    b.walls(plan.ring, g + 0.28, g + 0.36, WHITE)
-    b.flat(plan.ring, g + 0.36, WHITE)
+    """Canvas in a white frame on four legs. Its back is at the end the outline begins with."""
+    b.walls(plan.ring, g + 0.3, g + 0.36, WHITE)
+    b.flat(plan.ring, g + 0.36, CANVAS)
     p, q, r, s = plan.ring[:4]
-    back = [b.p(p, g + 0.85), b.p(q, g + 0.85), b.p(q + (r - q) * 0.3, g + 0.37), b.p(p + (s - p) * 0.3, g + 0.37)]
+    for c in (p, q, r, s):
+        foot = c + (at - c) * 0.08
+        b.walls(_square(foot, 0.025, plan.angle), plan.base, g + 0.3, WHITE)
+    back = [b.p(p, g + 0.92), b.p(q, g + 0.92), b.p(q + (r - q) * 0.3, g + 0.37), b.p(p + (s - p) * 0.3, g + 0.37)]
     for up in (1.0, -1.0):
-        b.face(back, [(0, 1, 2), (0, 2, 3)], WHITE, (0.0, up, 0.0))
+        b.face(back, [(0, 1, 2), (0, 2, 3)], CANVAS, (0.0, up, 0.0))
 
 
 def _cabana(b, plan, at, g, key) -> None:
@@ -145,10 +151,10 @@ def _cabana(b, plan, at, g, key) -> None:
     (x0, y0), (x1, y1) = q.min(axis=0), q.max(axis=0)
     corners = unrotate(np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]), plan.angle)
     for c in corners:
-        c = c + (at - c) / np.linalg.norm(at - c) * 0.36
+        c = c + (at - c) / np.linalg.norm(at - c) * 0.52
         b.walls(_ring(c, 0.05), plan.base, g + 2.2, WHITE)
-        _cone(b, _ring(c, 0.14), g + 0.05, _ring(c, 0.1), g + 1.1, WHITE)
-        _cone(b, _ring(c, 0.1), g + 1.1, _ring(c, 0.24), g + 2.05, WHITE)
+        _cone(b, _ring(c, 0.24), g + 0.05, _ring(c, 0.13), g + 1.0, WHITE)
+        _cone(b, _ring(c, 0.13), g + 1.0, _ring(c, 0.36), g + 2.1, WHITE)
     stripes = 9
     for i in range(4):
         p, r = corners[i], corners[(i + 1) % 4]
@@ -157,8 +163,8 @@ def _cabana(b, plan, at, g, key) -> None:
             a, c = p + (r - p) * (k / stripes), p + (r - p) * ((k + 1) / stripes)
             rgb = STRIPE if k % 2 else YELLOW
             tip = lambda v: v * 0.03 + at * 0.97
-            b.wall(a, c, g + 2.0, g + 2.3, rgb)
-            b.face([b.p(a, g + 2.3), b.p(c, g + 2.3), b.p(tip(c), g + 3.0), b.p(tip(a), g + 3.0)], [(0, 1, 2), (0, 2, 3)], rgb, (out[0], 1.0, -out[1]))
+            b.wall(a, c, g + 2.05, g + 2.4, rgb)
+            b.face([b.p(a, g + 2.4), b.p(c, g + 2.4), b.p(tip(c), g + 3.4), b.p(tip(a), g + 3.4)], [(0, 1, 2), (0, 2, 3)], rgb, (out[0], 1.0, -out[1]))
 
 
 def _shrub(b, plan, at, g, key) -> None:
@@ -221,10 +227,51 @@ def _planter(b, plan, at, g, key) -> None:
     _leaves(b, at, g + 0.5, 0.95, 0.8, (112, 142, 52), 8, 0.11)
 
 
+def _ends(ring) -> tuple:
+    """The middles of an outline's two short sides."""
+    sides = [(float(np.hypot(*(q - p))), i) for i, (p, q) in enumerate(zip(ring, np.roll(ring, -1, axis=0)))]
+    return tuple((ring[i] + ring[(i + 1) % len(ring)]) / 2 for _, i in sorted(sides)[:2])
+
+
+def _beam(b: Builder, p, y0: float, q, y1: float, half: float, rgb) -> None:
+    """A square pole from one point to another, for one that leans or hangs."""
+    d = np.array([q[0] - p[0], q[1] - p[1], y1 - y0], float)
+    d /= np.linalg.norm(d)
+    u = np.cross(d, (0.0, 0.0, 1.0) if abs(d[2]) < 0.9 else (1.0, 0.0, 0.0))
+    u = u / np.linalg.norm(u) * half
+    v = np.cross(d, u)
+    at = lambda foot, y, k: b.p(np.asarray(foot) + k[:2], y + k[2])
+    for a, c in ((u, v), (v, -u), (-u, -v), (-v, u)):
+        out = a + c
+        b.face([at(p, y0, a), at(p, y0, c), at(q, y1, c), at(q, y1, a)], [(0, 1, 2), (0, 2, 3)], rgb, (out[0], out[2], -out[1]))
+
+
+def _rope(b, plan, at, g, key) -> None:
+    """A rope hanging between two low posts, along the edge of a lawn."""
+    p, q = _ends(plan.ring)
+    for c in (p, q):
+        b.walls(_square(c, 0.035, plan.angle), plan.base, g + ROPE_POST, POST)
+    spots = [p + (q - p) * t for t in (0, 1 / 3, 2 / 3, 1)]
+    high = [g + ROPE_POST - 0.06 - sag for sag in (0, 0.13, 0.13, 0)]
+    for k in range(3):
+        _beam(b, spots[k], high[k], spots[k + 1], high[k + 1], 0.012, ROPE)
+
+
+def _torches(b, plan, at, g, key) -> None:
+    """Two torches that lean across each other, as they stand at the entrance to a resort."""
+    p, q = _ends(plan.ring)
+    for foot, head, side in ((p, q, 1), (q, p, -1)):
+        off = np.array([-(q - p)[1], (q - p)[0]]) / np.linalg.norm(q - p) * 0.05 * side
+        top = foot + (head - foot) * 0.9
+        _beam(b, foot + off, plan.base, top + off, g + 2.35, 0.045, TORCH_POLE)
+        _cone(b, _ring(top + off, 0.07), g + 2.32, _ring(top + off, 0.13), g + 2.66, TORCH_HEAD)
+        b.flat(_ring(top + off, 0.13), g + 2.66, TORCH_HEAD)
+
+
 def _square(at, half: float, angle: float) -> np.ndarray:
     return at + unrotate(np.array([(-half, -half), (half, -half), (half, half), (-half, half)]), angle)
 
 
 DRAWN = {"hedge": _hedge, "parasol": _parasol, "lamp": _lamp, "pathlight": _pathlight, "lounger": _lounger, "cabana": _cabana, "shrub": _shrub, "bed": _bed,
-         "paving": _paving, "table": _table, "planter": _planter}
+         "paving": _paving, "table": _table, "planter": _planter, "rope": _rope, "torches": _torches}
 KINDS = tuple(DRAWN)

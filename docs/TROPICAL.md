@@ -148,9 +148,12 @@ build reads beside the sample (a way with the same id takes the place of the map
 | `building=bungalow`, `roof:shape=hipped`, `height`, `roof:height`, `direction` | a house under an overhanging hipped roof, with a railed upper lanai on posts at the end that faces `direction`, a stair behind a screen of slats there, and a row of wide windows over a terrace at the other end |
 | `building=bungalow`, `roof:shape=skillion`, `roof:direction` | a low wing leaning on a house; with `direction`, its door is at the end that faces that way and sliding doors at the other |
 | `building=bungalow`, `roof:shape=flat`, `roof:direction` | a covered lanai on posts; with `lanai=walled`, a dining terrace behind a low timber wall |
-| `building=*`, `lanai=round` | a tower with half-round balconies |
+| `building=*`, `lanai=round` | a tower whose rooms each have a balcony with a round front, a thin dark railing and a glass door narrower than the room; in pairs along the long walls, side by side across the ends (`streetkit/core/tropical_tower.py`) |
+| `lanai:ends=<bearing>` | on such a tower: only the end that looks that way has balconies |
+| `shaft:direction`, `shaft:offset`, `shaft:width`, `shaft:depth`, `shaft:height` | on such a tower: a lift shaft at the long wall that looks that way, a plain box above the roof and below it a flat strip with one small window a storey; `shaft:offset` is how far its middle is from the wall's, to the right as seen from outside, and `shaft:height` its top above the ground |
 | `building=hedge`, `parasol`, `lamp`, `lounger`, `cabana`, `table`, `planter` | what stands about a pool |
 | `building=bush`, `clipped`, `cycad` | what grows close together at the foot of a wall: a full ti or croton, a bush clipped round, a small feathery palm |
+| `building=rope`, `torches` | a rope between two posts, along the long side of its outline; two torches leaning across each other |
 | `building=bed`, `shrub`, `paving`, `pathlight` | a garden: a bed of dark mulch with an edging, a bush or a ti plant, a paved terrace, a low light beside a path |
 
 Hotels are drawn from these (`streetkit/core/tropical_hotels.py`):
@@ -170,4 +173,4 @@ railings, not planted.
 At night a stream with `litGlass` in its config lights these buildings' own panes a room at a time, and the globes of `lamp` and
 `pathlight` and the lanterns beside the bungalows' doors, each with a pool of light (`include/streetkit/night_glass.h`).
 
-The outline of a bungalow is its roof's. `lanai`, `lanai:ends` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
+The outline of a bungalow is its roof's. `lanai`, `lanai:ends`, `shaft:*` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
