@@ -1,5 +1,5 @@
-// Pictures of leaves for the plants near the viewer (palms.h, broad_trees.h): a palm's frond with its leaflets, and a twig with its
-// leaves. Each lies on a card of two triangles or a few, and what is not leaf is cut out of it, so that a crown has the fine edge and
+// Pictures of leaves for the plants near the viewer (palms.h, broad_trees.h): a palm's frond with its leaflets, a twig with its
+// leaves, and a clump of them. Each lies on a card of two triangles or a few, and what is not leaf is cut out of it, so that a crown has the fine edge and
 // the gaps of a real one for fewer triangles than leaves that are cut from the mesh. Pure.
 #pragma once
 
@@ -91,6 +91,20 @@ inline LeafPicture twigPicture() {
         const float t = static_cast<float>(i) / (kLeaves - 1), side = i % 2 ? 1.0f : -1.0f, off = i % 4 < 2 ? 0.0f : 20.0f + 8 * leafChance(i, 5), y = from + 4 + 92 * t;
         const float a = side * (1.30f - 1.10f * t + 0.7f * (leafChance(i, 1) - 0.5f)), length = 25 + 9 * leafChance(i, 2), x = middle + side * off * (1 - 0.5f * t);
         paintLeaf(p, x, y, x + length * std::sin(a), std::min(y + length * std::cos(a), 127.0f), 5.4f + 1.8f * leafChance(i, 3), 0.45f, 0.60f + 0.38f * leafChance(i, 4));
+    }
+    paintSolid(p);
+    return p;
+}
+
+// A clump of many small leaves with a ragged edge, for the trees too far off to show one twig.
+inline LeafPicture clumpPicture() {
+    LeafPicture p = leafPicture(128, 128);
+    constexpr int kLeaves = 110;
+    const float middle = (kCardFrom + 1) * 64, reach = 128 - middle;
+    for (int i = 0; i < kLeaves; ++i) {
+        const float a = 2.39996f * static_cast<float>(i), out = reach * 0.84f * std::sqrt(1 - static_cast<float>(i) / kLeaves);   // the outermost first, the others over them
+        const float turn = a + 1.6f * (leafChance(i, 1) - 0.5f), half = 7 + 4 * leafChance(i, 2), x = middle + out * std::cos(a), y = middle + out * std::sin(a);
+        paintLeaf(p, x - half * std::cos(turn), y - half * std::sin(turn), x + half * std::cos(turn), y + half * std::sin(turn), 3.6f + 1.6f * leafChance(i, 3), 0.45f, 0.58f + 0.42f * leafChance(i, 4));
     }
     paintSolid(p);
     return p;

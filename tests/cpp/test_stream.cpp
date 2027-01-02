@@ -512,7 +512,7 @@ void testBroadTreeShape() {
 
 // The pictures of leaves: solid where the trunk and the limbs take their colour, leaf and gap on the rest, and as light as said.
 void testLeafPictures() {
-    for (const LeafPicture& p : {frondPicture(), twigPicture()}) {
+    for (const LeafPicture& p : {frondPicture(), twigPicture(), clumpPicture()}) {
         CHECK(p.rgba.size() == static_cast<size_t>(p.wide * p.high) * 4);
         const auto texel = [&](int x, int y) { return &p.rgba[static_cast<size_t>(y * p.wide + x) * 4]; };
         for (int y = 0; y < kSolidTexels; ++y)
@@ -523,7 +523,7 @@ void testLeafPictures() {
             if (static_cast<float>(p.rgba[i + 3]) > 255 * kLeafCut) leaf += 1, light += static_cast<float>(p.rgba[i]) / 255;
         CHECK(leaf > 0.3f * static_cast<float>(p.wide * p.high) && leaf < 0.7f * static_cast<float>(p.wide * p.high) && std::fabs(light / leaf - kLeafMean) < 0.07f);
     }
-    for (const PlantMesh& m : {palmCrownMesh(), broadNearMesh(), broadFarMesh()}) {
+    for (const PlantMesh& m : {palmCrownMesh(), broadNearMesh(), broadFarMesh(), spreadNearMesh(), spreadFarMesh()}) {
         CHECK(m.uvs.size() / 2 == m.positions.size() / 3);
         for (float at : m.uvs) CHECK(at == kSolidAt || (at >= kCardFrom && at <= 1));
     }

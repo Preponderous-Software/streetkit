@@ -52,7 +52,8 @@ and a flat ball. `Stream::treesNear` and `StreamV2::update` place the palms, so 
 three of Strata's meshes.
 
 Near the viewer a frond, and a twig of a broad tree, is a picture on a card with the gaps between its leaves cut out
-(`include/streetkit/leaf_pictures.h`). The pictures are calculated, 256 by 128 and 128 by 128 texels; no photograph is in them.
+(`include/streetkit/leaf_pictures.h`). The pictures are calculated, 256 by 128 and 128 by 128 texels; no photograph is in them. A tree
+further off, and the pads of a spreading one, have a few larger cards with a whole clump of leaves on each.
 
 | | Triangles |
 | --- | --- |
@@ -98,10 +99,10 @@ tree)*, Species Profiles for Pacific Island Agroforestry (2006).
 | | Triangles |
 | --- | --- |
 | A broad tree within 45 m | 1,020 |
-| One further off | 96 |
+| One further off | 122 |
 | The blossoms, within 150 m | 168 |
-| A spreading tree within 110 m | 1,198 |
-| One further off | 72 |
+| A spreading tree within 110 m | 886 |
+| One further off | 104 |
 | The balls an older Strata draws | 1,536 and a trunk |
 
 In the tile, a block after the trees says which are palms ([TILES-v2.md](TILES-v2.md)). An older reader passes over it and

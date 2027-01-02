@@ -106,6 +106,17 @@ inline bool plantComplaint(const char* what) {
     return false;
 }
 
+// A card for a picture of leaves: two triangles about `at`, `across` and `along` from one edge to the other.
+inline void addLeafCard(PlantMesh& m, const std::array<float, 3>& at, const std::array<float, 3>& across, const std::array<float, 3>& along, const std::array<float, 3>& n, const std::array<float, 3>& rgb) {
+    const std::array<float, 3> lit = {rgb[0] / kLeafMean, rgb[1] / kLeafMean, rgb[2] / kLeafMean};
+    const auto corner = [&](float u, float v) {
+        return m.vertex({at[0] + (u - 0.5f) * across[0] + (v - 0.5f) * along[0], at[1] + (u - 0.5f) * across[1] + (v - 0.5f) * along[1], at[2] + (u - 0.5f) * across[2] + (v - 0.5f) * along[2]}, n, lit,
+                        {kCardFrom + (1 - kCardFrom) * u, kCardFrom + (1 - kCardFrom) * v});
+    };
+    const uint32_t a = corner(0, 0), b = corner(1, 0), c = corner(1, 1), d = corner(0, 1);
+    m.quad(a, b, c, d);
+}
+
 // A picture of leaves on the GPU, or 0: its plant is then drawn with whole cards.
 inline uint32_t plantPicture(StrataEngine* engine, const LeafPicture& p) {
     uint32_t id = 0;
