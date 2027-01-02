@@ -1,7 +1,7 @@
 // Broad trees that are green all year (TreeShape::Evergreen), drawn as instanced meshes: a trunk that forks into limbs and a lumpy
 // crown with leaves standing out of it. Three meshes serve them all: the whole tree for the ones near the viewer, a plain one for
-// the rest, and the blossoms of those in flower. A tree much wider than usual has two meshes of its own (spreading_trees.h). Each is a small part of the triangles of the balls that a Strata older than ABI 1.22
-// draws instead (tree_items.h). Shared by the tile streams of format v1 and v2.
+// the rest, and the blossoms of those in flower. A tree much wider than usual has two meshes of its own (spreading_trees.h). A Strata
+// older than ABI 1.22 draws balls instead (tree_items.h). Shared by the tile streams of format v1 and v2.
 #pragma once
 
 #include <algorithm>
@@ -19,13 +19,13 @@
 
 namespace streetkit {
 
-constexpr float kBroadDetail = 70.0f;      // metres: nearer trees have leaves and limbs
+constexpr float kBroadDetail = 55.0f;      // metres: nearer trees have leaves and limbs
 constexpr float kBlossomReach = 150.0f;    // and nearer ones that flower show their blossoms
 constexpr float kBroadFoot = 0.40f;        // where the crown begins, as a share of the height
 constexpr float kBroadMiddle = 0.42f;      // the height inside the crown that its surface is measured from
 constexpr float kFlowering = 0.34f;        // the share of the lower trees that are in flower
 constexpr float kFloweringHeight = 8.0f;   // metres: a taller one is a shade tree
-constexpr int kBroadLeaves = 280, kBroadBlossoms = 84;
+constexpr int kBroadLeaves = 500, kBroadBlossoms = 84;
 
 // Where one broad tree stands and how it differs from the next, all from its place, so that a tile reloads the same.
 struct BroadTree {
@@ -154,7 +154,7 @@ inline PlantMesh broadNearMesh() {
         addBroadLimb(m, 4, {0.02f, 0.28f, 0}, {0.46f * std::cos(a), 0.62f, 0.46f * std::sin(a)}, 0.05f, 0.02f);
     }
     addBroadCrown(m, 16, 8, 0.95f);
-    addBroadLeaves(m, kBroadLeaves, 0.23f, 0.13f, 0.93f, false);
+    addBroadLeaves(m, kBroadLeaves, 0.172f, 0.096f, 0.94f, false);
     return m;
 }
 

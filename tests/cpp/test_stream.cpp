@@ -491,7 +491,7 @@ void testBroadTreeShape() {
     CHECK(one.x == 110 && one.z == 220 && one.turn == again.turn && one.g == again.g && one.flower == -1);
     const PlantMesh near = broadNearMesh(), far = broadFarMesh(), blossoms = broadBlossomMesh();
     constexpr size_t kBall = 16 * 24 * 2;
-    CHECK(near.triangles() + blossoms.triangles() < kBall * 3 / 2 && far.triangles() < kBall / 6);   // two balls before
+    CHECK(near.triangles() + blossoms.triangles() < 2 * kBall && far.triangles() < kBall / 6);   // no more than the two balls before
     for (const PlantMesh* m : {&near, &far}) {
         float low = 1, high = 0, wide = 0;
         for (size_t i = 0; i < m->positions.size(); i += 3) {
