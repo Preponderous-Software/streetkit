@@ -1,7 +1,7 @@
 """The buildings of a tropical resort coast ("style": "tropical"): towers in white, cream and sand with a balcony (lanai)
 along every storey, and low buildings under hipped roofs of brown, green or grey-blue. Heights and roof shapes stay what the
-lidar or the map says; only a low building of which nothing says what its roof is gets a hipped one. Garden bungalows and
-a tower's round lanais are drawn by tropical_bungalows.py, hotels whose lanais the map describes by tropical_hotels.py."""
+lidar or the map says; only a low building of which nothing says what its roof is gets a hipped one. Garden bungalows are drawn
+by tropical_bungalows.py, a tower's round lanais by tropical_tower.py, hotels whose lanais the map describes by tropical_hotels.py."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 
 from .buildings import MAX_PITCH, STOREY, Builder, Look, footprint_rects, parse_colour, pick, windows
 from .buildings import draw as draw_building
-from . import tropical_bungalows as bungalows, tropical_garden as garden, tropical_hotels as hotels
+from . import tropical_bungalows as bungalows, tropical_garden as garden, tropical_hotels as hotels, tropical_tower as tower
 
 WALLS = [(244, 240, 230), (238, 228, 208), (230, 216, 190), (246, 243, 238), (224, 206, 176), (236, 222, 204)]
 ROOFS = [(118, 84, 62), (134, 98, 72), (96, 72, 58), (78, 108, 86), (92, 120, 98), (98, 118, 134), (112, 130, 142)]
@@ -27,9 +27,6 @@ SLAB_M = 0.25
 BAY_M = 7.5                   # between the walls that part one lanai from the next
 
 
-ROUND = "round lanais"
-
-
 def settle(plan, tags: dict) -> None:
     """Gives a low building a hipped roof where neither the lidar nor the map says what it has."""
     if bungalows.settle(plan, tags) or hotels.settle(plan, tags):
@@ -38,8 +35,7 @@ def settle(plan, tags: dict) -> None:
         plan.special, plan.style, plan.source = tags["building"], "garden", "tags"
         plan.steps, plan.towers = [], []
         return
-    if tags.get("lanai") == "round":
-        plan.special = ROUND
+    tower.settle(plan, tags)
     if plan.source == "lidar" or plan.style != "flat" or plan.holes or "roof:shape" in tags or plan.eave > LOW_M:
         return
     rects = footprint_rects(plan.ring, plan.angle)
@@ -121,4 +117,4 @@ def draw(mesh, plan, look: Look, party, street_side) -> None:
     if plan.style == "garden":
         garden.draw(mesh, plan, plan.special, f"{plan.ring[0][0]:.1f}")
         return
-    draw_building(mesh, plan, look, party, street_side, facade=bungalows.round_lanais if plan.special == ROUND else lanai)
+    draw_building(mesh, plan, look, party, street_side, facade=tower.facade(plan.special) if isinstance(plan.special, tower.Tower) else lanai)
