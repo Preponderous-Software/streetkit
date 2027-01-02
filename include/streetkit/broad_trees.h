@@ -1,7 +1,7 @@
 // Broad trees that are green all year (TreeShape::Evergreen), drawn as instanced meshes: a trunk that forks into limbs and a lumpy
 // crown with leaves standing out of it. Three meshes serve them all: the whole tree for the ones near the viewer, a plain one for
-// the rest, and the blossoms of those in flower. Each is a small part of the triangles of the balls that a Strata older than ABI 1.22
-// draws instead (tree_items.h). Shared by the tile streams of format v1 and v2.
+// the rest, and the blossoms of those in flower. A tree much wider than usual has two meshes of its own (spreading_trees.h). A Strata
+// older than ABI 1.22 draws balls instead (tree_items.h). Shared by the tile streams of format v1 and v2.
 #pragma once
 
 #include <algorithm>
@@ -13,24 +13,26 @@
 #include "strata/strata.h"
 
 #include "plant_mesh.h"
+#include "spreading_trees.h"
 #include "tile.h"
 #include "tree_items.h"
 
 namespace streetkit {
 
-constexpr float kBroadDetail = 70.0f;      // metres: nearer trees have leaves and limbs
+constexpr float kBroadDetail = 45.0f;      // metres: nearer trees have leaves and limbs
 constexpr float kBlossomReach = 150.0f;    // and nearer ones that flower show their blossoms
 constexpr float kBroadFoot = 0.40f;        // where the crown begins, as a share of the height
 constexpr float kBroadMiddle = 0.42f;      // the height inside the crown that its surface is measured from
 constexpr float kFlowering = 0.34f;        // the share of the lower trees that are in flower
 constexpr float kFloweringHeight = 8.0f;   // metres: a taller one is a shade tree
-constexpr int kBroadLeaves = 280, kBroadBlossoms = 84;
+constexpr int kBroadLeaves = 400, kBroadBlossoms = 84;
 
 // Where one broad tree stands and how it differs from the next, all from its place, so that a tile reloads the same.
 struct BroadTree {
     float x, y, z, height, radius, r, g, b;
     float turn;                            // radians about its trunk
     int flower;                            // which of kFlowers it bears, or -1
+    bool spreading() const { return radius >= kSpreadRadius && radius >= kSpreadShare * height; }
 };
 
 // The colours of what flowers in a tropical garden, linear: plumeria, bougainvillea, pink shower, royal poinciana, golden shower.
@@ -126,7 +128,7 @@ inline void addBroadLeaves(PlantMesh& m, int count, float length, float width, f
 }
 
 // Bark, divided by an ordinary crown's colour, which the copy's tint multiplies back.
-constexpr std::array<float, 3> kBroadBark = {1.75f, 0.50f, 1.75f};
+constexpr std::array<float, 3> kBroadBark = {1.10f, 0.52f, 1.02f};
 
 // A limb from one point to another.
 inline void addBroadLimb(PlantMesh& m, int sides, const std::array<float, 3>& from, const std::array<float, 3>& to, float thick, float thin) {
@@ -152,7 +154,7 @@ inline PlantMesh broadNearMesh() {
         addBroadLimb(m, 4, {0.02f, 0.28f, 0}, {0.46f * std::cos(a), 0.62f, 0.46f * std::sin(a)}, 0.05f, 0.02f);
     }
     addBroadCrown(m, 16, 8, 0.95f);
-    addBroadLeaves(m, kBroadLeaves, 0.23f, 0.13f, 0.93f, false);
+    addBroadLeaves(m, kBroadLeaves, 0.192f, 0.107f, 0.94f, false);
     return m;
 }
 
@@ -172,7 +174,7 @@ inline PlantMesh broadBlossomMesh() {
 // The broad trees around the viewer, on the GPU. Nothing is uploaded until the first one.
 class BroadField {
 public:
-    int meshes() const { return ready_ ? 3 : 0; }
+    int meshes() const { return ready_ ? kMeshes : 0; }
     int near() const { return near_; }          // drawn with their leaves
     int far() const { return far_; }
     int flowering() const { return flowering_; }
@@ -188,6 +190,8 @@ public:
         if (!due(x, z, reach)) return true;
         whole_.clear();
         plain_.clear();
+        wide_.clear();
+        wideFar_.clear();
         blossoms_.clear();
         each([&](const BroadTree& t) {
             const float d = std::hypot(t.x - x, t.z - z);
@@ -195,18 +199,20 @@ public:
             const float c = std::cos(t.turn) * t.radius, s = std::sin(t.turn) * t.radius;
             const std::array<float, 3> right = {c, 0, -s}, up = {0, t.height, 0}, back = {s, 0, c}, at = {t.x, t.y, t.z};
             const float tint[4] = {t.r, t.g, t.b, 1};
-            putPlant(d <= kBroadDetail ? whole_ : plain_, right, up, back, at, tint);
+            const bool close = d <= (t.spreading() ? kSpreadDetail : kBroadDetail);
+            putPlant(t.spreading() ? (close ? wide_ : wideFar_) : (close ? whole_ : plain_), right, up, back, at, tint);
             if (t.flower < 0 || d > kBlossomReach) return;
             const std::array<float, 3>& petal = kFlowers[static_cast<size_t>(t.flower)];
             const float flower[4] = {petal[0], petal[1], petal[2], 1};
             putPlant(blossoms_, right, up, back, at, flower);
         });
-        if (!ready_ && whole_.empty() && plain_.empty()) return true;
-        if (!ready_ && !addPlantMeshes(engine, "broad trees", std::array<PlantMesh, 3>{broadNearMesh(), broadFarMesh(), broadBlossomMesh()}, ids_)) return false;
+        if (!ready_ && whole_.empty() && plain_.empty() && wide_.empty() && wideFar_.empty()) return true;
+        if (!ready_ && !addPlantMeshes(engine, "broad trees", std::array<PlantMesh, kMeshes>{broadNearMesh(), broadFarMesh(), broadBlossomMesh(), spreadNearMesh(), spreadFarMesh()}, ids_)) return false;
         ready_ = true;
-        if (!setPlants(engine, "broad trees", ids_[0], whole_) || !setPlants(engine, "broad trees", ids_[1], plain_) || !setPlants(engine, "blossoms", ids_[2], blossoms_)) return false;
-        near_ = static_cast<int>(whole_.size());
-        far_ = static_cast<int>(plain_.size());
+        if (!setPlants(engine, "broad trees", ids_[0], whole_) || !setPlants(engine, "broad trees", ids_[1], plain_) || !setPlants(engine, "blossoms", ids_[2], blossoms_) ||
+            !setPlants(engine, "spreading trees", ids_[3], wide_) || !setPlants(engine, "spreading trees", ids_[4], wideFar_)) return false;
+        near_ = static_cast<int>(whole_.size() + wide_.size());
+        far_ = static_cast<int>(plain_.size() + wideFar_.size());
         flowering_ = static_cast<int>(blossoms_.size());
         window_.chosen(x, z, reach);
         return true;
@@ -217,12 +223,13 @@ public:
     }
 
 private:
+    static constexpr int kMeshes = 5;
     PlantWindow window_;
     bool ready_ = false;
     int near_ = 0, far_ = 0, flowering_ = 0;
-    uint32_t ids_[3] = {0, 0, 0};
+    uint32_t ids_[kMeshes] = {};
 #if STRATA_ABI_MINOR >= 22
-    std::vector<StrataMeshInstance> whole_, plain_, blossoms_;
+    std::vector<StrataMeshInstance> whole_, plain_, blossoms_, wide_, wideFar_;
 #endif
 };
 

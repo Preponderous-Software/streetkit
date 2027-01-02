@@ -24,8 +24,8 @@ REEF = (22, 84, 104)
 REEF_FROM, REEF_FULL, REEF_TO, REEF_END = 50.0, 130.0, 330.0, 560.0   # metres from the shore where patches of reef begin, peak and end
 ROCK_REEF_M = 110.0           # round a rocky shore the water is dark with rock out to here
 EDGE_FADE_M = 350.0           # the shallows narrow to nothing over this much of the area's edge, to meet the open sea
-SAND, SAND_PALE = (208, 188, 152), (218, 202, 172)
-WET_SAND = (190, 169, 135)
+SAND, SAND_PALE = (215, 189, 149), (226, 203, 167)
+WET_SAND = (192, 164, 127)
 FOAM = (236, 244, 238)
 SHORE_SAND_M = 14.0           # an unmapped shore is sand this far from the water, give or take
 SAND_TOP = 3.4                # and no higher than this many metres above the sea
@@ -35,10 +35,10 @@ WASH_M = 0.2                  # the water thins out over this height each side o
 # app's moving water at 0. So the ground goes down under it: metres above the elevation model's zero, as surveyed and as built.
 FOOT = ([0.0, SEA_LEVEL, 1.3], [-0.6, 0.06, 1.3])
 WAVE_TOP, WAVE_HALF_M = 1.3, 12.0   # a ridge lower than this and narrower than twice this is a wave the survey caught, not sand
-LAVA, LAVA_WARM = (52, 46, 44), (88, 70, 60)
+LAVA, LAVA_WARM = (44, 39, 38), (76, 58, 50)
 LAVA_REACH_M = 60.0           # rock this near the sea is lava
 LAVA_SPILL_M = 95.0           # and the low shore this near a rocky one is broken rock too, where the map has no sand
-LAVA_FROM, LAVA_FULL = 24.0, 36.0   # degrees: where the slope of a shore starts to be rock, and is all rock
+LAVA_FROM, LAVA_FULL = 17.0, 28.0   # degrees: where the slope of a shore starts to be rock, and is all rock
 FIELD_SIDE = 1250             # cells a side of the area's fields, at most
 
 
@@ -139,7 +139,7 @@ def shore_of(area, dem) -> Shore | None:
     steep = np.clip((slope - LAVA_FROM) / (LAVA_FULL - LAVA_FROM), 0.0, 1.0) * (inland <= LAVA_REACH_M) * ~water
     # One steep cell is the face of a wall or a dune: a rocky shore has many together.
     dense = mean_near(steep, max(1, int(round(16.0 / grid.cell))))
-    rocky = np.clip((dense - 0.16) / 0.22, 0.0, 1.0)
+    rocky = np.clip((dense - 0.09) / 0.13, 0.0, 1.0)
     rock = rocky > 0.5
     rock_near = distance_to(rock, grid.cell, 2 * ROCK_REEF_M) if rock.any() else np.full(water.shape, 2 * ROCK_REEF_M)
     return Shore(grid.field(offshore), grid.field(inland), grid.field(rocky), grid.field(rock_near), grid.field(waves), area.bounds())
