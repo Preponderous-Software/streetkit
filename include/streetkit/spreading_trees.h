@@ -112,7 +112,7 @@ inline PlantMesh spreadFarMesh() {
         const float a = 2.0944f * static_cast<float>(k) + 0.4f;
         addSpreadLimb(m, 3, {0, 0.17f, 0}, {0.5f * std::cos(a), 0.68f, 0.5f * std::sin(a)}, 0.045f, 0.02f);
     }
-    addSpreadPad(m, {0, 0.69f, 0, 0.97f, 0.31f}, 12, 1);
+    addSpreadPad(m, {0, 0.69f, 0, 0.86f, 0.31f}, 12, 1);
     return m;
 }
 
