@@ -510,6 +510,25 @@ void testBroadTreeShape() {
     CHECK(flowering > 50 && flowering < 160);
 }
 
+// The pictures of leaves: solid where the trunk and the limbs take their colour, leaf and gap on the rest, and as light as said.
+void testLeafPictures() {
+    for (const LeafPicture& p : {frondPicture(), twigPicture(), clumpPicture()}) {
+        CHECK(p.rgba.size() == static_cast<size_t>(p.wide * p.high) * 4);
+        const auto texel = [&](int x, int y) { return &p.rgba[static_cast<size_t>(y * p.wide + x) * 4]; };
+        for (int y = 0; y < kSolidTexels; ++y)
+            for (int x = 0; x < kSolidTexels; ++x) CHECK(texel(x, y)[0] == 255 && texel(x, y)[3] == 255);
+        CHECK(kSolidAt * static_cast<float>(std::max(p.wide, p.high)) < kSolidTexels && kCardFrom * static_cast<float>(std::min(p.wide, p.high)) > kSolidTexels);
+        float leaf = 0, light = 0;
+        for (size_t i = 0; i < p.rgba.size(); i += 4)
+            if (static_cast<float>(p.rgba[i + 3]) > 255 * kLeafCut) leaf += 1, light += static_cast<float>(p.rgba[i]) / 255;
+        CHECK(leaf > 0.3f * static_cast<float>(p.wide * p.high) && leaf < 0.7f * static_cast<float>(p.wide * p.high) && std::fabs(light / leaf - kLeafMean) < 0.07f);
+    }
+    for (const PlantMesh& m : {palmCrownMesh(), broadNearMesh(), broadFarMesh(), spreadNearMesh(), spreadFarMesh()}) {
+        CHECK(m.uvs.size() / 2 == m.positions.size() / 3);
+        for (float at : m.uvs) CHECK(at == kSolidAt || (at >= kCardFrom && at <= 1));
+    }
+}
+
 // The far plants out of view are not drawn; a steep or a wide view has them all, and a small turn changes nothing.
 void testPlantLook() {
     const PlantLook north = plantLook(0, 0, 50, 0.5f), all;
@@ -554,6 +573,44 @@ void testSpreadingTreeShape() {
         }
         CHECK(low == 0 && high > 0.9f && high < 1.1f && wide > 0.85f && wide < 1.2f && lowLeaf > 0.5f);
         for (uint32_t i : m->indices) CHECK(i < m->positions.size() / 3);
+    }
+}
+
+// The grain keeps the mean colour of what it lies on, repeats without a seam and is the same each time.
+void testGrainPicture() {
+    for (const GrainKind& kind : {kGroundGrain, kRoadGrain}) {
+        const std::vector<uint8_t> picture = grainPicture(kind);
+        const size_t n = static_cast<size_t>(kind.texels);
+        CHECK(picture.size() == n * n * 4 && picture == grainPicture(kind));
+        double mean = 0, inside = 0, seam = 0;
+        for (size_t y = 0; y < n; ++y)
+            for (size_t x = 0; x < n; ++x) {
+                const int v = picture[(y * n + x) * 4], next = picture[(y * n + (x + 1) % n) * 4];
+                mean += v / 255.0;
+                (x + 1 < n ? inside : seam) += std::abs(v - next);
+            }
+        mean /= static_cast<double>(n * n);
+        CHECK(std::fabs(mean - static_cast<double>(kGrainMean)) < 0.005);
+        CHECK(seam / static_cast<double>(n) < 1.3 * inside / static_cast<double>(n * (n - 1)));
+        CHECK(std::fmod(500.0f, kind.metres) == 0);
+    }
+    std::vector<float> colours = {0.3f, 0.3f, 0.3f};
+    const std::vector<float> uvs = layGrain(kGroundGrain, {102, 5, 208}, colours, 100, 200);
+    CHECK(uvs.size() == 2 && uvs[0] == 0.5f && uvs[1] == 2.0f && std::fabs(colours[0] * kGrainMean - 0.3f) < 1e-6f);
+}
+
+// With grain a tile takes as many meshes as without, and still draws.
+void testGrainedStream(StrataEngine* e) {
+    World w;
+    StreamConfig grained = config(60);
+    grained.surfaceGrain = true;
+    int meshes = 0;
+    for (const StreamConfig& c : {config(60), grained}) {
+        Stream s(e, w.manifest, kStart, c, w.source());
+        CHECK(s.update(95, 50, 2, 0) && s.tileCount() == 2);
+        CHECK(frame(e).size() > 0);
+        if (meshes) CHECK(s.meshes() == meshes);
+        meshes = s.meshes();
     }
 }
 
@@ -1051,7 +1108,9 @@ int main() {
     testConifers();
     testPalmShape();
     testBroadTreeShape();
+    testLeafPictures();
     testSpreadingTreeShape();
+    testGrainPicture();
     testPlantLook();
     bool have = false;
     {
@@ -1080,6 +1139,7 @@ int main() {
     group(testBandsDraw);
     group(testMaxLoads);
     group(testAbandon);
+    group(testGrainedStream);
     group(testTrees);
     group(testPalms);
     group(testBroadTrees);

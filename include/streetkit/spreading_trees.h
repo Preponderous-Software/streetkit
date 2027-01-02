@@ -13,7 +13,7 @@ namespace streetkit {
 constexpr float kSpreadShare = 0.6f;        // a crown with at least this share of the tree's height for its radius is a spreading one
 constexpr float kSpreadRadius = 9.0f;       // metres: and none narrower than this
 constexpr float kSpreadDetail = 110.0f;     // metres: nearer ones have limbs and pads, which show from far
-constexpr int kSpreadPads = 12, kSpreadLeaves = 24;   // pads of leaves, and the sprays that stand out of each
+constexpr int kSpreadPads = 12, kSpreadLeaves = 11;   // pads of leaves, and the clumps of leaves on each
 
 // A flat pad of the crown: where its middle is, and how wide and how thick it is. The tree is one crown radius wide and one metre tall.
 struct SpreadPad {
@@ -63,17 +63,15 @@ inline void addSpreadPad(PlantMesh& m, const SpreadPad& p, int around, int part)
     }
 }
 
-// Sprays of fine leaves at the rim and on top of a pad: narrow rhombuses that lie almost flat.
-inline void addSpreadLeaves(PlantMesh& m, const SpreadPad& p, int part) {
-    for (int i = 0; i < kSpreadLeaves; ++i) {
-        const float a = 2.39996f * static_cast<float>(i) + static_cast<float>(part), rim = 0.50f + 0.50f * std::fabs(std::sin(3.7f * static_cast<float>(i + part)));
+// Clumps of fine leaves on a pad and round its rim, where they hang over a little.
+inline void addSpreadLeaves(PlantMesh& m, const SpreadPad& p, int part, int count, float size) {
+    for (int i = 0; i < count; ++i) {
+        const float a = 2.39996f * static_cast<float>(i) + static_cast<float>(part), rim = std::sqrt((static_cast<float>(i) + 0.6f) / static_cast<float>(count));
         const std::array<float, 3> out = {std::cos(a), 0, std::sin(a)}, side = {-out[2], 0, out[0]};
-        const float x = p.x + p.wide * rim * out[0], z = p.z + p.wide * rim * out[2], y = p.y + p.thick * 0.95f * (0.95f - rim * rim), long_ = 0.07f, wide = 0.016f;
-        const float light = 1.0f + 0.45f * std::fabs(std::sin(1.9f * static_cast<float>(i) + static_cast<float>(part)));
-        const std::array<float, 3> rgb = {light * 1.1f, light * 0.9f, light}, n = {0.4f * out[0], 1, 0.4f * out[2]};
-        const uint32_t foot = m.vertex({x, y, z}, n, rgb), left = m.vertex({x + 0.5f * long_ * out[0] + wide * side[0], y + 0.025f, z + 0.5f * long_ * out[2] + wide * side[2]}, n, rgb),
-                       tip = m.vertex({x + long_ * out[0], y - 0.01f, z + long_ * out[2]}, n, rgb), right = m.vertex({x + 0.5f * long_ * out[0] - wide * side[0], y + 0.025f, z + 0.5f * long_ * out[2] - wide * side[2]}, n, rgb);
-        m.quad(foot, left, tip, right);
+        const float tilt = 0.25f - 0.75f * rim * rim + 0.35f * std::sin(3.7f * static_cast<float>(i + part)), wide = size * (0.85f + 0.3f * std::fabs(std::sin(1.9f * static_cast<float>(i + part))));
+        const float light = 1.00f + 0.40f * std::fabs(std::sin(2.3f * static_cast<float>(i) + static_cast<float>(part)));
+        addLeafCard(m, {p.x + 0.92f * p.wide * rim * out[0], p.y + p.thick * (1.0f - 0.8f * rim * rim), p.z + 0.92f * p.wide * rim * out[2]}, {wide * side[0], 0.1f * wide, wide * side[2]},
+                    {wide * out[0], tilt * wide, wide * out[2]}, {0.4f * out[0], 1, 0.4f * out[2]}, {light * 1.1f, light * 0.95f, light});
     }
 }
 
@@ -100,7 +98,7 @@ inline PlantMesh spreadNearMesh() {
     }
     for (int i = 0; i < kSpreadPads; ++i) {
         addSpreadPad(m, spreadPad(i), 10, i);
-        addSpreadLeaves(m, spreadPad(i), i);
+        addSpreadLeaves(m, spreadPad(i), i, kSpreadLeaves, 0.24f);
     }
     return m;
 }
@@ -113,7 +111,9 @@ inline PlantMesh spreadFarMesh() {
         const float a = 2.0944f * static_cast<float>(k) + 0.4f;
         addSpreadLimb(m, 3, {0, 0.17f, 0}, {0.5f * std::cos(a), 0.68f, 0.5f * std::sin(a)}, 0.045f, 0.02f);
     }
-    addSpreadPad(m, {0, 0.69f, 0, 0.86f, 0.31f}, 12, 1);
+    const SpreadPad crown{0, 0.69f, 0, 0.84f, 0.29f};
+    addSpreadPad(m, crown, 9, 1);
+    addSpreadLeaves(m, crown, 1, 22, 0.38f);
     return m;
 }
 

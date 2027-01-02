@@ -1,4 +1,6 @@
 """Hotels whose lanais the map describes: hollows inside the outline, railed or behind solid parapets, and only when asked for."""
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,6 +11,7 @@ from streetkit.core.buildings import GLASS, plan_building
 from streetkit.core.lidar import Chunk, Lidar
 from streetkit.core.mesh import Mesh
 
+ROOT = Path(__file__).resolve().parents[2]
 TOWER = {"building": "hotel", "height": "30", "lanai": "open", "building:colour": "#f0e0d0"}
 WALL = (240, 224, 208)
 
@@ -78,7 +81,7 @@ def test_a_higher_block_in_the_survey_has_storeys_of_its_own_and_a_machine_room_
         tags = {k: v for k, v in TOWER.items() if k != "height"}
         plan, at, _, colours, _ = drawn(box(100, 30) + [10, 20], tags, lidar)
         assert plan.steps
-        return (of(hotels.RECESS, colours) & (at[:, 1] > 20.5)).sum()
+        return (of(hotels.DOOR, colours) & (at[:, 1] > 20.5)).sum()
     assert panes(10.0) > 0 and panes(3.5) == 0
 
 
@@ -117,3 +120,47 @@ def test_a_hotels_own_rim_is_not_a_row_of_palms():
     osm = lambda tags: SimpleNamespace(areas=[SimpleNamespace(tags=tags, rings=[box(60, 20) + [20, 20]])])
     assert hotels.with_edges(nowhere, osm(TOWER), lidar)(east, north).tolist() == [False, True, False]
     assert hotels.with_edges(nowhere, osm({"building": "hotel"}), lidar) is nowhere
+
+
+def test_the_back_of_a_lanai_is_pale_wall_with_a_door_to_a_room():
+    _, at, normals, colours, _ = drawn(box(60, 20), TOWER)
+    south = lambda colour, off: of(colour, colours) & (normals[:, 2] > 0.9) & (np.abs(-at[:, 2] - (hotels.LANAI_M - off)) < 0.01)
+    doors, wall = at[south(hotels.DOOR, hotels.GLASS_PUSH), 0], at[south(WALL, hotels.WALL_PUSH), 0]
+    pale = (wall.reshape(-1, 4).max(axis=1) - wall.reshape(-1, 4).min(axis=1)).sum()
+    assert pale == pytest.approx((1 - hotels.DOOR_SHARE) * (doors.max() - doors.min()), rel=0.01)
+
+
+def test_the_strips_of_wall_hide_what_an_app_lights_beside_a_door():
+    text = (ROOT / "include/streetkit/night_glass.h").read_text()
+    number = lambda name: float(re.search(rf"\b{name} = ([\d.]+)f", text).group(1))
+    assert hotels.GLASS_PUSH + number("kGlassLift") < hotels.WALL_PUSH
+    assert number("kRoomWidth") == hotels.BAY_M
+    for colour in (GLASS, hotels.RECESS, hotels.DOOR):
+        assert "{%d, %d, %d}" % colour in text
+
+
+def test_plain_ends_have_no_windows():
+    _, _, normals, colours, _ = drawn(box(60, 20), {**TOWER, "lanai:ends": "plain"})
+    assert not (of(GLASS, colours) & (np.abs(normals[:, 0]) > 0.9)).any()
+
+
+def test_a_flared_roof_edge_fills_the_outline_and_the_lanais_stand_back_under_it():
+    _, at, normals, colours, _ = drawn(box(60, 20), {**TOWER, "roof:edge:out": "2", "roof:edge:height": "1.5", "roof:edge:colour": "#403020"})
+    edge = of((64, 48, 32), colours)
+    assert at[edge, 0].min() == pytest.approx(0) and at[edge, 0].max() == pytest.approx(60) and at[:, 1].max() == pytest.approx(30)
+    assert at[~edge & (at[:, 1] < 28), 0].min() > 1.95
+    slope = edge & (normals[:, 1] < -0.1)
+    assert at[slope, 1].min() == pytest.approx(30 - 1.5 - 2 * hotels.FLARE) and at[slope, 1].max() == pytest.approx(28.5)
+
+
+def test_plain_corners_leave_the_lanais_between_them():
+    _, at, normals, colours, _ = drawn(box(60, 20), {**TOWER, "lanai:corners": "3"})
+    rails = of(hotels.RAILING, colours)
+    assert at[rails, 0].min() == pytest.approx(3) and at[rails, 0].max() == pytest.approx(57)
+    corner = of(WALL, colours) & (normals[:, 2] > 0.9) & (np.abs(at[:, 2]) < 0.01) & (at[:, 0] < 3.01) & (at[:, 1] < 29.6)
+    assert at[corner, 0].max() == pytest.approx(3) and at[corner, 1].max() == pytest.approx(30 - hotels.TOP_M)
+
+
+def test_a_box_on_a_roof_stands_on_it_and_not_on_the_ground():
+    plan, at, _, _, triangles = drawn(box(8, 6), {"building": "rooftop", "height": "33", "min_height": "30"})
+    assert at[:, 1].max() == pytest.approx(33) and at[:, 1].min() == pytest.approx(30 - hotels.SUNK_M) and triangles == 10

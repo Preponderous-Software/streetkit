@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <vector>
 
 #include "night.h"
@@ -13,10 +14,10 @@
 
 namespace streetkit {
 
-constexpr uint8_t kGlassSrgb[2][3] = {{78, 92, 106}, {74, 82, 88}};   // GLASS in streetkit/core/buildings.py, RECESS in tropical_buildings.py
+constexpr uint8_t kGlassSrgb[3][3] = {{78, 92, 106}, {74, 82, 88}, {142, 147, 145}};   // GLASS in streetkit/core/buildings.py, RECESS in tropical_buildings.py, DOOR in tropical_hotels.py
 constexpr uint8_t kGlobeSrgb[3] = {240, 240, 232};                    // GLOBE in streetkit/core/tropical_garden.py
 constexpr uint32_t kLitRooms = 46;         // in a hundred
-constexpr float kRoomWidth = 3.7f;         // metres of a long pane to a room
+constexpr float kRoomWidth = 4.2f;         // metres of a long pane to a room: BAY_M in tropical_hotels.py
 constexpr float kRoomSide = 4.0f, kRoomHeight = 2.7f;   // panes in the same box of this size belong to one room
 constexpr float kGlassLift = 0.06f, kGlobeLift = 0.008f;   // metres in front of the pane, and round a globe, which has corners
 constexpr float kGlobePoolLift = 0.23f;    // just over a path
@@ -41,6 +42,10 @@ void eachUprightFace(const TileMesh& m, const Visit& visit) {
     }
 }
 
+// When a room lights, as a stage of windowStageLevel, for one of sixteen equal chances. At sunset a hotel's rooms are still dark but for one here
+// and there, and most come on in the quarter of an hour after it.
+inline int roomStage(uint32_t chance) { return chance == 0 ? 2 : chance < 5 ? kWindowStages - 2 : kWindowStages - 1; }
+
 // The glow of a tile's panes and globes, world positions being tile positions plus (ox, oz). A room is lit or dark for good, and its
 // place decides which. Drawn with the windows' texture, as litWindows is.
 inline GlowMesh litGlass(const TileMesh& buildings, float ox, float oz) {
@@ -48,7 +53,7 @@ inline GlowMesh litGlass(const TileMesh& buildings, float ox, float oz) {
     const auto& p = buildings.positions;
     eachUprightFace(buildings, [&](uint32_t first, float nx, float nz) {
         const bool globe = faceIs(buildings, first, kGlobeSrgb);
-        if (!globe && !faceIs(buildings, first, kGlassSrgb[0]) && !faceIs(buildings, first, kGlassSrgb[1])) return;
+        if (!globe && std::none_of(std::begin(kGlassSrgb), std::end(kGlassSrgb), [&](const auto& rgb) { return faceIs(buildings, first, rgb); })) return;
         const float* a = &p[static_cast<size_t>(first) * 3];   // a and b along the foot, c and d above them
         const float *b = a + 3, *c = a + 6, *d = a + 9;
         const float length = std::hypot(b[0] - a[0], b[2] - a[2]);
@@ -65,7 +70,7 @@ inline GlowMesh litGlass(const TileMesh& buildings, float ox, float oz) {
                 if (room % 100 >= kLitRooms) continue;
                 const float warmth = static_cast<float>(room >> 8 & 63) / 63.0f, bright = 0.62f + 0.38f * static_cast<float>(room >> 20 & 31) / 31.0f;
                 color[0] = bright, color[1] = (0.62f + 0.16f * warmth) * bright, color[2] = (0.28f + 0.26f * warmth) * bright;
-                u = (static_cast<float>(room >> 16 & (kWindowStages - 1)) + 0.5f) / kWindowStages;
+                u = (static_cast<float>(roomStage(room >> 16 & 15)) + 0.5f) / kWindowStages;
             }
             const uint32_t v = static_cast<uint32_t>(out.vertices());
             const auto corner = [&](const float* l, const float* r, float share) {

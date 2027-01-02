@@ -51,9 +51,13 @@ A palm is drawn as an instanced mesh (`include/streetkit/palms.h`), which needs 
 and a flat ball. `Stream::treesNear` and `StreamV2::update` place the palms, so an app has nothing to add. All palms together take
 three of Strata's meshes.
 
+Near the viewer a frond, and a twig of a broad tree, is a picture on a card with the gaps between its leaves cut out
+(`include/streetkit/leaf_pictures.h`). The pictures are calculated, 256 by 128 and 128 by 128 texels; no photograph is in them. A tree
+further off, and the pads of a spreading one, have a few larger cards with a whole clump of leaves on each.
+
 | | Triangles |
 | --- | --- |
-| A palm within 75 m | 596 |
+| A palm within 75 m | 468 |
 | A palm further off | 84 |
 | A round broadleaf tree, for comparison | 864 |
 
@@ -94,11 +98,11 @@ tree)*, Species Profiles for Pacific Island Agroforestry (2006).
 
 | | Triangles |
 | --- | --- |
-| A broad tree within 45 m | 1,100 |
-| One further off | 96 |
+| A broad tree within 45 m | 1,020 |
+| One further off | 122 |
 | The blossoms, within 150 m | 168 |
-| A spreading tree within 110 m | 1,198 |
-| One further off | 72 |
+| A spreading tree within 110 m | 886 |
+| One further off | 104 |
 | The balls an older Strata draws | 1,536 and a trunk |
 
 In the tile, a block after the trees says which are palms ([TILES-v2.md](TILES-v2.md)). An older reader passes over it and
@@ -106,6 +110,13 @@ draws round trees.
 
 Strata draws every copy of an instanced mesh whether it is in view or not, and again for each layer of shadow. `Stream::lookTowards`
 tells the stream which way the viewer looks, and the far palms and trees out of view are then left out.
+
+## Grain
+
+With `StreamConfig::surfaceGrain` the ground, the roads and the paths near the viewer are multiplied by a small grey picture
+(`include/streetkit/surface_grain.h`): clumps of blades, grains of sand, the stones in asphalt. It is made by arithmetic when the first
+tile loads, takes about 1.8 MB with its mipmaps, and adds two numbers to each vertex but no mesh. Its mean is taken back out of the
+colours under it, so from further off a surface looks as it does without. It is off unless an app asks for it, and only `Stream` knows it.
 
 ## The sea past the map
 
@@ -164,6 +175,11 @@ Hotels are drawn from these (`streetkit/core/tropical_hotels.py`):
 | `lanai=band` | the same behind solid pale parapets that run unbroken |
 | `lanai=glass` | the same behind dark glass |
 | `lanai:ends=yes` | lanais on the short walls too, which are plain otherwise, with one window a storey |
+| `lanai:ends=plain` | short walls without lanais or windows |
+| `lanai:railing` | the colour of the railings |
+| `lanai:corners` | so many metres of plain wall at each end of a wall with lanais |
+| `roof:edge:out`, `roof:edge:height`, `roof:edge:colour` | the roof reaches so many metres past the lanais, flaring out under an upright edge of that height and colour |
+| `building=rooftop`, `min_height`, `height` | a plain box on a roof, such as the housing of a lift |
 | `building:levels` | the storeys, where that makes each 2.5 to 3.4 m high; otherwise they are counted from the height |
 | `height`, `roof:height`, `roof:shape=hipped` | as they say; without `height` the lidar's, with its higher blocks |
 
@@ -174,4 +190,4 @@ railings, not planted.
 At night a stream with `litGlass` in its config lights these buildings' own panes a room at a time, and the globes of `lamp` and
 `pathlight` and the lanterns beside the bungalows' doors, each with a pool of light (`include/streetkit/night_glass.h`).
 
-The outline of a bungalow is its roof's. `lanai`, `lanai:ends`, `shaft:*` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
+The outline of a bungalow is its roof's. `lanai`, `lanai:*`, `roof:edge:*`, `building=rooftop`, `shaft:*` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.

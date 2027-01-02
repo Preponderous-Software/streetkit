@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "leaf_pictures.h"
 #include "strata/strata.h"
 
 namespace streetkit {
@@ -16,15 +17,17 @@ namespace streetkit {
 constexpr uint32_t kPlantsMost = 8192;   // copies of one mesh
 
 struct PlantMesh {
-    std::vector<float> positions, normals, colors;
+    std::vector<float> positions, normals, colors, uvs;
     std::vector<uint32_t> indices;
     size_t triangles() const { return indices.size() / 3; }
 
-    uint32_t vertex(const std::array<float, 3>& p, std::array<float, 3> n, const std::array<float, 3>& rgb) {
+    // Without texture coordinates of its own a vertex is on the solid corner of its plant's picture, if it has one (leaf_pictures.h).
+    uint32_t vertex(const std::array<float, 3>& p, std::array<float, 3> n, const std::array<float, 3>& rgb, const std::array<float, 2>& uv = {kSolidAt, kSolidAt}) {
         const float length = std::max(std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), 1e-6f);
         positions.insert(positions.end(), p.begin(), p.end());
         for (float c : n) normals.push_back(c / length);
         colors.insert(colors.end(), rgb.begin(), rgb.end());
+        uvs.insert(uvs.end(), uv.begin(), uv.end());
         return static_cast<uint32_t>(positions.size() / 3 - 1);
     }
     void quad(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { indices.insert(indices.end(), {a, b, c, a, c, d}); }
@@ -103,9 +106,27 @@ inline bool plantComplaint(const char* what) {
     return false;
 }
 
-// Uploads the meshes, all or none of them. Both faces are drawn: a leaf is one layer of triangles.
+// A card for a picture of leaves: two triangles about `at`, `across` and `along` from one edge to the other.
+inline void addLeafCard(PlantMesh& m, const std::array<float, 3>& at, const std::array<float, 3>& across, const std::array<float, 3>& along, const std::array<float, 3>& n, const std::array<float, 3>& rgb) {
+    const std::array<float, 3> lit = {rgb[0] / kLeafMean, rgb[1] / kLeafMean, rgb[2] / kLeafMean};
+    const auto corner = [&](float u, float v) {
+        return m.vertex({at[0] + (u - 0.5f) * across[0] + (v - 0.5f) * along[0], at[1] + (u - 0.5f) * across[1] + (v - 0.5f) * along[1], at[2] + (u - 0.5f) * across[2] + (v - 0.5f) * along[2]}, n, lit,
+                        {kCardFrom + (1 - kCardFrom) * u, kCardFrom + (1 - kCardFrom) * v});
+    };
+    const uint32_t a = corner(0, 0), b = corner(1, 0), c = corner(1, 1), d = corner(0, 1);
+    m.quad(a, b, c, d);
+}
+
+// A picture of leaves on the GPU, or 0: its plant is then drawn with whole cards.
+inline uint32_t plantPicture(StrataEngine* engine, const LeafPicture& p) {
+    uint32_t id = 0;
+    if (strata_create_texture_rgba8(engine, p.wide, p.high, p.rgba.data(), STRATA_TEXTURE_MIPMAPS, &id) != STRATA_OK) plantComplaint("leaf picture");
+    return id;
+}
+
+// Uploads the meshes, all or none of them, each with its picture or 0. Both faces are drawn: a leaf is one layer of triangles.
 template <size_t N>
-bool addPlantMeshes(StrataEngine* engine, const char* what, const std::array<PlantMesh, N>& meshes, uint32_t (&ids)[N]) {
+bool addPlantMeshes(StrataEngine* engine, const char* what, const std::array<PlantMesh, N>& meshes, uint32_t (&ids)[N], const std::array<uint32_t, N>& pictures = {}) {
     for (size_t k = 0; k < N; ++k) {
         StrataTexturedMesh mesh{};
         mesh.mesh.positions = meshes[k].positions.data();
@@ -114,7 +135,10 @@ bool addPlantMeshes(StrataEngine* engine, const char* what, const std::array<Pla
         mesh.mesh.indices = meshes[k].indices.data();
         mesh.mesh.vertex_count = static_cast<int32_t>(meshes[k].positions.size() / 3);
         mesh.mesh.index_count = static_cast<int32_t>(meshes[k].indices.size());
+        mesh.texture = pictures[k];
+        if (pictures[k]) mesh.uvs = meshes[k].uvs.data();
         StrataMaterial leaf{};
+        leaf.alpha_cutoff = pictures[k] ? kLeafCut : 0;
         leaf.flags = STRATA_MATERIAL_DOUBLE_SIDED;
         leaf.normal_scale = 1;
         if (strata_add_instanced_mesh(engine, &mesh, kPlantsMost, &ids[k]) != STRATA_OK || strata_set_mesh_material(engine, ids[k], &leaf) != STRATA_OK) {
