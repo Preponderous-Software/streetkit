@@ -27,9 +27,6 @@ SLAB_M = 0.25
 BAY_M = 7.5                   # between the walls that part one lanai from the next
 
 
-ROUND = "round lanais"
-
-
 def settle(plan, tags: dict) -> None:
     """Gives a low building a hipped roof where neither the lidar nor the map says what it has."""
     if bungalows.settle(plan, tags) or hotels.settle(plan, tags):
@@ -38,8 +35,7 @@ def settle(plan, tags: dict) -> None:
         plan.special, plan.style, plan.source = tags["building"], "garden", "tags"
         plan.steps, plan.towers = [], []
         return
-    if tags.get("lanai") == "round":
-        plan.special = ROUND
+    tower.settle(plan, tags)
     if plan.source == "lidar" or plan.style != "flat" or plan.holes or "roof:shape" in tags or plan.eave > LOW_M:
         return
     rects = footprint_rects(plan.ring, plan.angle)
@@ -121,4 +117,4 @@ def draw(mesh, plan, look: Look, party, street_side) -> None:
     if plan.style == "garden":
         garden.draw(mesh, plan, plan.special, f"{plan.ring[0][0]:.1f}")
         return
-    draw_building(mesh, plan, look, party, street_side, facade=tower.round_lanais if plan.special == ROUND else lanai)
+    draw_building(mesh, plan, look, party, street_side, facade=tower.facade(plan.special) if isinstance(plan.special, tower.Tower) else lanai)

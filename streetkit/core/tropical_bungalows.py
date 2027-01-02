@@ -23,7 +23,7 @@ import numpy as np
 
 from . import tropical_garden as garden
 from .buildings import Builder, Look, footprint_rects, inset_ring, parse_length
-from .tropical_timber import (FASCIA_M, PANEL, QUAD, SOFFIT, TIMBER, boards, both, crossed_rail, eave_board, moved, openings, post, shingled, slab,
+from .tropical_timber import (FASCIA_M, PANEL, QUAD, SOFFIT, TIMBER, bearing, boards, both, crossed_rail, eave_board, moved, openings, post, shingled, slab,
                               turned)
 
 OVERHANG_M = 0.8
@@ -48,14 +48,6 @@ class Bungalow:
     faces: tuple | None       # unit east, north
     walled: bool = False
     front: tuple | None = None  # of a wing: where the front of its house looks
-
-
-def bearing(value: str | None):
-    try:
-        a = math.radians(float(value))
-    except (TypeError, ValueError):
-        return None
-    return math.sin(a), math.cos(a)
 
 
 def settle(plan, tags: dict) -> bool:

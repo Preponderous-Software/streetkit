@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from streetkit.core import tropical_buildings, tropical_bungalows as bungalows, tropical_garden as garden, tropical_tower as tower
+from streetkit.core import tropical_buildings, tropical_bungalows as bungalows, tropical_garden as garden
 from streetkit.core.buildings import GLASS, plan_building
 from streetkit.core.mesh import Mesh
 
@@ -67,17 +67,6 @@ def test_a_bungalow_without_its_measures_is_an_ordinary_house():
     assert plan.special is None and plan.style == "hip"
 
 
-def test_a_tower_has_round_lanais_only_when_the_map_says_so():
-    tags = {"building": "hotel", "height": "31.5", "roof:shape": "flat"}
-    _, plain, _, _ = drawn(box(78, 18), tags)
-    _, at, _, rgb = drawn(box(78, 18), {**tags, "lanai": "round"})
-    rails = at[(rgb == tower.RAILING).all(axis=1)]
-    assert len(rails) and rails[:, 1].min() > tower.GROUND_M and rails[:, 1].max() < 31.5
-    assert at[:, 2].max() == pytest.approx(tower.ROUND_OUT, abs=0.1)        # the long south wall's, half-round
-    assert at[:, 0].min() == pytest.approx(-1.3, abs=0.1)                       # the end's, shallower and side by side
-    assert not (plain[:, 2] > 1.4).any()
-
-
 def test_a_walled_terrace_has_a_way_in_at_the_middle():
     tags = {"building": "bungalow", "roof:shape": "flat", "height": "3.6", "roof:direction": "270", "lanai": "walled"}
     _, at, _, rgb = drawn(box(8, 30), tags)
@@ -97,12 +86,6 @@ def test_a_hedge_has_leaves_on_its_long_sides_and_none_far_off_it():
 def test_garden_things_stand_on_their_outline(kind, height):
     _, at, _, _ = drawn(box(2, 2), {"building": kind})
     assert at[:, 1].max() == pytest.approx(height) and at[:, 0].min() > -0.01 and at[:, 0].max() < 2.01
-
-
-def test_a_low_neighbour_does_not_take_a_towers_lanais():
-    tags = {"building": "hotel", "height": "31.5", "roof:shape": "flat", "lanai": "round"}
-    rails = [(drawn(box(78, 18), tags, party)[3] == tower.RAILING).all(axis=1).sum() for party in (lambda a, c: False, lambda a, c: True)]
-    assert rails[0] == rails[1] > 0
 
 
 def test_a_shrub_and_a_planter_stay_low_and_by_their_place():

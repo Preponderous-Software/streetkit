@@ -3,6 +3,8 @@ and roofs of shingles; and the turned rectangles they are set out on. tropical_b
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .buildings import GLASS, Builder, Look, signed_area, unrotate
@@ -16,6 +18,14 @@ PANEL = (122, 138, 132)          # behind the crossed rails
 FRAME = (226, 226, 220)
 SOFFIT = (104, 86, 76)
 BOARD_M, COURSE_M = 0.42, 0.9
+
+
+def bearing(value: str | None):
+    try:
+        a = math.radians(float(value))
+    except (TypeError, ValueError):
+        return None
+    return math.sin(a), math.cos(a)
 
 
 def both(b: Builder, pts, rgb, n) -> None:
