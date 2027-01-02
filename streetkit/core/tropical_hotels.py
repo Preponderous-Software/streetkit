@@ -177,13 +177,18 @@ def _block(b: Builder, ring, holes, base: float, foot: float, top: float, look: 
         j = (i + 1) % len(ring)
         edge, wall = (ring[i], ring[j]), (walls[i], walls[j])
         if lanais and depth:
-            _lanais(b, edge, wall, floors, storey, look, hotel)
-            _fins(b, edge, wall, (before, after), base if lobby else foot, top - TOP_M, look, hotel.band)
+            _front(b, edge, wall, (before, after), (base if lobby else foot, top - TOP_M), floors, storey, look, hotel)
             if lobby:
                 b.wall(*wall, foot + 0.2, foot + min(2.9, lobby - 0.4), RECESS, push=0.03)
         else:
             b.wall(*edge, base, top - TOP_M, look.wall)
             _end_windows(b, edge, floors)
+
+
+def _front(b: Builder, edge, wall, joined, span, floors, storey: float, look: Look, hotel: Hotel) -> None:
+    """One wall with lanais. `span` is from where to where up the parting walls run."""
+    _lanais(b, edge, wall, floors, storey, look, hotel)
+    _fins(b, edge, wall, joined, *span, look, hotel.band)
 
 
 def _lanais(b: Builder, edge, wall, floors, storey: float, look: Look, hotel: Hotel) -> None:
