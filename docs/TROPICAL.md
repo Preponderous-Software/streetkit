@@ -51,9 +51,12 @@ A palm is drawn as an instanced mesh (`include/streetkit/palms.h`), which needs 
 and a flat ball. `Stream::treesNear` and `StreamV2::update` place the palms, so an app has nothing to add. All palms together take
 three of Strata's meshes.
 
+Near the viewer a frond, and a twig of a broad tree, is a picture on a card with the gaps between its leaves cut out
+(`include/streetkit/leaf_pictures.h`). The pictures are calculated, 256 by 128 and 128 by 128 texels; no photograph is in them.
+
 | | Triangles |
 | --- | --- |
-| A palm within 75 m | 596 |
+| A palm within 75 m | 468 |
 | A palm further off | 84 |
 | A round broadleaf tree, for comparison | 864 |
 
@@ -94,7 +97,7 @@ tree)*, Species Profiles for Pacific Island Agroforestry (2006).
 
 | | Triangles |
 | --- | --- |
-| A broad tree within 45 m | 1,100 |
+| A broad tree within 45 m | 1,020 |
 | One further off | 96 |
 | The blossoms, within 150 m | 168 |
 | A spreading tree within 110 m | 1,198 |

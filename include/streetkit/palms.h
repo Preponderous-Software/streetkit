@@ -105,6 +105,35 @@ inline void addPalmCrown(PalmMesh& m, int fronds, int segments, bool teeth, floa
 
 constexpr std::array<float, 3> kPalmBark = {0.21f, 0.165f, 0.12f};
 
+// The same crown of fronds that lie on cards, for the picture of a frond (leaf_pictures.h): folded along the rib, in `segments` pieces.
+inline void addPalmCards(PalmMesh& m, int fronds, int segments) {
+    for (int f = 0; f < fronds; ++f) {
+        const float age = (static_cast<float>(f) + 0.5f) / static_cast<float>(fronds), turn = 2.39996f * static_cast<float>(f), c = std::cos(turn), s = std::sin(turn);
+        const float wobble = 0.12f * std::sin(5.1f * static_cast<float>(f)), bend = 1.75f - 0.55f * age, length = 1.24f - 0.10f * age + 0.5f * wobble, step = length / static_cast<float>(segments);
+        const float shade = (1.16f - 0.42f * age) / kLeafMean, dry = age > 0.93f ? 1.0f : 0.0f;
+        float angle = 1.12f - 1.35f * age + wobble, out = 0.015f, up = 0;
+        std::array<uint32_t, 3> last{};
+        for (int i = 0; i <= segments; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(segments), u = kCardFrom + (1 - kCardFrom) * t;
+            const float wide = 0.255f * std::pow(std::sin(3.14159f * (0.10f + 0.80f * t)), 0.6f) * (1.0f - 0.35f * t), droop = 0.62f * wide;   // the leaflets hang
+            const float nx = -std::sin(angle), ny = std::cos(angle);
+            const std::array<float, 3> green = {shade * (0.95f + 0.35f * t + 0.9f * dry), shade * (0.95f + 0.2f * t), shade * (0.9f + 0.1f * t)};
+            const auto corner = [&](float side, float drop, float fold, float v) {
+                return m.vertex({out * c - side * s, up - drop, out * s + side * c}, {0.6f * (nx * c - fold * s), 0.6f * ny + 0.55f, 0.6f * (nx * s + fold * c)}, green, {u, v});
+            };
+            const std::array<uint32_t, 3> now = {corner(-wide, droop, -0.5f, kCardFrom), corner(0, 0, 0, (1 + kCardFrom) / 2), corner(wide, droop, 0.5f, 1)};
+            if (i > 0) {
+                m.quad(last[0], now[0], now[1], last[1]);
+                m.quad(last[1], now[1], now[2], last[2]);
+            }
+            last = now;
+            out += std::cos(angle) * step;
+            up += std::sin(angle) * step;
+            angle -= bend / static_cast<float>(segments);
+        }
+    }
+}
+
 inline PalmMesh palmTrunkMesh() {
     PalmMesh m;
     addPalmTrunk(m, 6, 7, 0.0128f, 1, kPalmBend, kPalmBark);
@@ -113,7 +142,7 @@ inline PalmMesh palmTrunkMesh() {
 
 inline PalmMesh palmCrownMesh() {
     PalmMesh m;
-    addPalmCrown(m, kPalmFronds, 4, true, 0, 1);
+    addPalmCards(m, kPalmFronds, 6);
     return m;
 }
 
@@ -164,7 +193,7 @@ public:
             }
         });
         if (!ready_ && trunks_.empty() && distant_.empty()) return true;
-        if (!ready_ && !addPlantMeshes(engine, "palms", std::array<PalmMesh, 3>{palmTrunkMesh(), palmCrownMesh(), palmFarMesh()}, ids_)) return false;
+        if (!ready_ && !addPlantMeshes(engine, "palms", std::array<PalmMesh, 3>{palmTrunkMesh(), palmCrownMesh(), palmFarMesh()}, ids_, {0, plantPicture(engine, frondPicture()), 0})) return false;
         ready_ = true;
         if (!setPlants(engine, "palms", ids_[0], trunks_) || !setPlants(engine, "palms", ids_[1], crowns_) || !setPlants(engine, "palms", ids_[2], distant_)) return false;
         near_ = static_cast<int>(crowns_.size());

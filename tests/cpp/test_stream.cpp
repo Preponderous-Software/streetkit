@@ -510,6 +510,25 @@ void testBroadTreeShape() {
     CHECK(flowering > 50 && flowering < 160);
 }
 
+// The pictures of leaves: solid where the trunk and the limbs take their colour, leaf and gap on the rest, and as light as said.
+void testLeafPictures() {
+    for (const LeafPicture& p : {frondPicture(), twigPicture()}) {
+        CHECK(p.rgba.size() == static_cast<size_t>(p.wide * p.high) * 4);
+        const auto texel = [&](int x, int y) { return &p.rgba[static_cast<size_t>(y * p.wide + x) * 4]; };
+        for (int y = 0; y < kSolidTexels; ++y)
+            for (int x = 0; x < kSolidTexels; ++x) CHECK(texel(x, y)[0] == 255 && texel(x, y)[3] == 255);
+        CHECK(kSolidAt * static_cast<float>(std::max(p.wide, p.high)) < kSolidTexels && kCardFrom * static_cast<float>(std::min(p.wide, p.high)) > kSolidTexels);
+        float leaf = 0, light = 0;
+        for (size_t i = 0; i < p.rgba.size(); i += 4)
+            if (static_cast<float>(p.rgba[i + 3]) > 255 * kLeafCut) leaf += 1, light += static_cast<float>(p.rgba[i]) / 255;
+        CHECK(leaf > 0.3f * static_cast<float>(p.wide * p.high) && leaf < 0.7f * static_cast<float>(p.wide * p.high) && std::fabs(light / leaf - kLeafMean) < 0.07f);
+    }
+    for (const PlantMesh& m : {palmCrownMesh(), broadNearMesh(), broadFarMesh()}) {
+        CHECK(m.uvs.size() / 2 == m.positions.size() / 3);
+        for (float at : m.uvs) CHECK(at == kSolidAt || (at >= kCardFrom && at <= 1));
+    }
+}
+
 // The far plants out of view are not drawn; a steep or a wide view has them all, and a small turn changes nothing.
 void testPlantLook() {
     const PlantLook north = plantLook(0, 0, 50, 0.5f), all;
@@ -1089,6 +1108,7 @@ int main() {
     testConifers();
     testPalmShape();
     testBroadTreeShape();
+    testLeafPictures();
     testSpreadingTreeShape();
     testGrainPicture();
     testPlantLook();

@@ -25,7 +25,7 @@ constexpr float kBroadFoot = 0.40f;        // where the crown begins, as a share
 constexpr float kBroadMiddle = 0.42f;      // the height inside the crown that its surface is measured from
 constexpr float kFlowering = 0.34f;        // the share of the lower trees that are in flower
 constexpr float kFloweringHeight = 8.0f;   // metres: a taller one is a shade tree
-constexpr int kBroadLeaves = 400, kBroadBlossoms = 84;
+constexpr int kBroadLeaves = 360, kBroadBlossoms = 84;
 
 // Where one broad tree stands and how it differs from the next, all from its place, so that a tile reloads the same.
 struct BroadTree {
@@ -100,13 +100,13 @@ inline void addBroadCrown(PlantMesh& m, int around, int rows, float share) {
         }
 }
 
-// Leaves, or petals, standing out of the crown: each a rhombus that hangs a little.
+// Twigs of leaves on cards (twigPicture) that stand out of the crown and hang a little, or petals, each a rhombus flat on it.
 inline void addBroadLeaves(PlantMesh& m, int count, float length, float width, float lift, bool petals) {
     for (int i = 0; i < count; ++i) {
         const float up = 0.97f - 1.42f * (static_cast<float>(i) + 0.5f) / static_cast<float>(count);   // none underneath
         const float a = 2.39996f * static_cast<float>(i) + 0.5f * broadChance(i, 2), flat = std::sqrt(std::max(0.0f, 1 - up * up));
         const std::array<float, 3> way = {flat * std::cos(a), up, flat * std::sin(a)}, at = broadPoint(way, lift);
-        const float turn = 6.2831853f * broadChance(i, 3), size = 0.7f + 0.6f * broadChance(i, 4), droop = petals ? 0.0f : 0.25f + 0.35f * broadChance(i, 5);
+        const float turn = 6.2831853f * broadChance(i, 3), size = 0.7f + 0.6f * broadChance(i, 4), droop = petals ? 0.0f : (0.10f + 0.30f * broadChance(i, 5)) * std::clamp(0.6f + up, 0.0f, 1.0f);   // the lowest are not to hang in strings
         // Two directions along the surface, and the way out of it.
         const std::array<float, 3> side = {-std::sin(a), 0, std::cos(a)}, along = {-up * std::cos(a), flat, -up * std::sin(a)};
         std::array<float, 3> leaf{}, cross{};
@@ -117,12 +117,18 @@ inline void addBroadLeaves(PlantMesh& m, int count, float length, float width, f
         }
         leaf[1] = (leaf[1] - droop * length * size) * 0.75f;   // the mesh is a metre tall and two wide, the tree is not
         cross[1] *= 0.75f;
-        const float light = petals ? 0.85f + 0.3f * broadChance(i, 6) : broadShade(way) * (0.82f + 0.5f * broadChance(i, 6));
+        const float light = petals ? 0.85f + 0.3f * broadChance(i, 6) : broadShade(way) * (0.70f + 0.45f * broadChance(i, 6));
         const float young = petals ? 0.0f : 0.25f * broadChance(i, 7);   // new leaves are yellower
         const std::array<float, 3> rgb = {light * (1 + 1.3f * young), light * (1 + 0.5f * young), light}, n = {way[0], way[1] + 0.35f, way[2]};
         const auto place = [&](float l, float c) { return std::array<float, 3>{at[0] + leaf[0] * l + cross[0] * c, at[1] + leaf[1] * l + cross[1] * c, at[2] + leaf[2] * l + cross[2] * c}; };
-        const uint32_t foot = m.vertex(place(petals ? -0.5f : 0.0f, 0), n, rgb), left = m.vertex(place(petals ? 0.0f : 0.45f, -0.5f), n, rgb),
-                       tip = m.vertex(place(petals ? 0.5f : 1.0f, 0), n, rgb), right = m.vertex(place(petals ? 0.0f : 0.45f, 0.5f), n, rgb);
+        if (!petals) {   // a card with a twig of leaves on it
+            const std::array<float, 3> lit = {rgb[0] / kLeafMean, rgb[1] / kLeafMean, rgb[2] / kLeafMean};
+            const uint32_t a0 = m.vertex(place(0, -0.5f), n, lit, {kCardFrom, kCardFrom}), b0 = m.vertex(place(0, 0.5f), n, lit, {1, kCardFrom}),
+                           c0 = m.vertex(place(1, 0.5f), n, lit, {1, 1}), d0 = m.vertex(place(1, -0.5f), n, lit, {kCardFrom, 1});
+            m.quad(a0, b0, c0, d0);
+            continue;
+        }
+        const uint32_t foot = m.vertex(place(-0.5f, 0), n, rgb), left = m.vertex(place(0, -0.5f), n, rgb), tip = m.vertex(place(0.5f, 0), n, rgb), right = m.vertex(place(0, 0.5f), n, rgb);
         m.quad(foot, left, tip, right);
     }
 }
@@ -154,7 +160,7 @@ inline PlantMesh broadNearMesh() {
         addBroadLimb(m, 4, {0.02f, 0.28f, 0}, {0.46f * std::cos(a), 0.62f, 0.46f * std::sin(a)}, 0.05f, 0.02f);
     }
     addBroadCrown(m, 16, 8, 0.95f);
-    addBroadLeaves(m, kBroadLeaves, 0.192f, 0.107f, 0.94f, false);
+    addBroadLeaves(m, kBroadLeaves, 0.245f, 0.26f, 0.85f, false);
     return m;
 }
 
@@ -207,7 +213,7 @@ public:
             putPlant(blossoms_, right, up, back, at, flower);
         });
         if (!ready_ && whole_.empty() && plain_.empty() && wide_.empty() && wideFar_.empty()) return true;
-        if (!ready_ && !addPlantMeshes(engine, "broad trees", std::array<PlantMesh, kMeshes>{broadNearMesh(), broadFarMesh(), broadBlossomMesh(), spreadNearMesh(), spreadFarMesh()}, ids_)) return false;
+        if (!ready_ && !addPlantMeshes(engine, "broad trees", std::array<PlantMesh, kMeshes>{broadNearMesh(), broadFarMesh(), broadBlossomMesh(), spreadNearMesh(), spreadFarMesh()}, ids_, {plantPicture(engine, twigPicture()), 0, 0, 0, 0})) return false;
         ready_ = true;
         if (!setPlants(engine, "broad trees", ids_[0], whole_) || !setPlants(engine, "broad trees", ids_[1], plain_) || !setPlants(engine, "blossoms", ids_[2], blossoms_) ||
             !setPlants(engine, "spreading trees", ids_[3], wide_) || !setPlants(engine, "spreading trees", ids_[4], wideFar_)) return false;
