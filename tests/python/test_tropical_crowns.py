@@ -68,6 +68,15 @@ def test_palms_side_by_side_stay_palms_and_one_over_a_broad_crown_stands_out_of_
     assert len(wide) == 1
 
 
+def test_a_tall_narrow_crown_by_the_sea_is_a_clump_of_palms():
+    s = Survey()
+    s.monkeypod(60, 60, 5.5, 14.0)
+    found = planted(s)
+    assert 3 <= len(found) <= 5 and all(t[5] == PALM and t[2] > 8 for t in found)
+    at = np.array([t[:2] for t in found])
+    assert all(np.hypot(*(a - b)) > 3 for i, a in enumerate(at) for b in at[:i])
+
+
 def test_a_long_crown_is_a_row_of_trees():
     s = Survey()
     for col in range(20, 60, 2):

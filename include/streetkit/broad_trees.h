@@ -199,7 +199,7 @@ public:
             const float c = std::cos(t.turn) * t.radius, s = std::sin(t.turn) * t.radius;
             const std::array<float, 3> right = {c, 0, -s}, up = {0, t.height, 0}, back = {s, 0, c}, at = {t.x, t.y, t.z};
             const float tint[4] = {t.r, t.g, t.b, 1};
-            const bool close = d <= kBroadDetail;
+            const bool close = d <= (t.spreading() ? kSpreadDetail : kBroadDetail);
             putPlant(t.spreading() ? (close ? wide_ : wideFar_) : (close ? whole_ : plain_), right, up, back, at, tint);
             if (t.flower < 0 || d > kBlossomReach) return;
             const std::array<float, 3>& petal = kFlowers[static_cast<size_t>(t.flower)];

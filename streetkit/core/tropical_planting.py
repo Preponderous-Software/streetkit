@@ -9,11 +9,13 @@ from . import tropical_hedges
 from .buildings import parse_length
 from .mesh import points_in_ring
 from .tropical_crowns import crowns
-from .tropical_trees import WIDEST_PALM_M, named_shape, tree
+from .tropical_trees import BY_SEA_M, WIDEST_PALM_M, named_shape, shape_of, tree
 from .trees import PALM, mapped_height
 
 OWN_M, OWN_SHARE = 4.0, 0.6          # a mapped tree this near the middle of a crown, or within this share of its radius, is that tree
 TENDED_M = 1.0                       # hedges are looked for this near what is watered: further off it is scrub
+CLUMP_TALL_M, CLUMP_WIDE_M, CLUMP_SHARE = 9.0, 7.0, 0.6   # by the sea a crown this tall, no wider, and narrower than this share of its height is a clump of palms
+PALM_APART_M, MOST_IN_CLUMP = 3.4, 5
 KERB_M = 0.9                         # a hedge stands off a road by this
 
 
@@ -60,9 +62,33 @@ def trees(ground, lidar, mapped: list, built, on_road) -> list[tuple]:
         crown = None if named_shape(f.tags) == PALM else seen.get(i)
         out.append(tree(ground, *f.point, height, crown if height else None, f.osm_id, f.tags))
     for c in rest:
+        if _clump(ground, c):
+            out += [tree(ground, e, n, h, None, f"{e:.0f},{n:.0f}", {"genus": "cocos"}) for e, n, h in _palms(c, lidar) if not on_road(e, n)]
+            continue
         foot = _foot(c, on_road)
         if foot is not None:
             out.append(tree(ground, *foot, c.height, c.radius, f"{c.east:.0f},{c.north:.0f}"))
+    return out
+
+
+def _clump(ground, c) -> bool:
+    """Whether a crown is palms that stand so close that the survey has them as one."""
+    if ground.shore is None or c.height < CLUMP_TALL_M or c.radius > min(CLUMP_WIDE_M, CLUMP_SHARE * c.height):
+        return False
+    by_sea = float(ground.shore.inland.at(np.array([c.east]), np.array([c.north]))[0]) < BY_SEA_M
+    return by_sea and shape_of(ground, c.east, c.north, c.height, c.radius) != PALM
+
+
+def _palms(c, lidar) -> list[tuple]:
+    """Where the palms of a clump stand and how tall they are: its highest places that are far enough apart."""
+    heights = lidar.sample(c.cells[:, 0], c.cells[:, 1])[0]
+    out: list = []
+    for i in np.argsort(-heights, kind="stable"):
+        east, north = c.cells[i]
+        if all(np.hypot(east - e, north - n) >= PALM_APART_M for e, n, _ in out):
+            out.append((float(east), float(north), float(max(heights[i], CLUMP_SHARE * c.height))))
+        if len(out) == MOST_IN_CLUMP:
+            break
     return out
 
 
