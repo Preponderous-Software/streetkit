@@ -557,12 +557,18 @@ static void testNight() {
         glazed.indices.insert(glazed.indices.end(), {v, v + 1, v + 2, v, v + 2, v + 3});
     };
     const uint8_t plaster[3] = {200, 190, 170};
-    for (int i = 0; i < 300; ++i) pane(static_cast<float>(i) * 8, 1, 1.2f, streetkit::kGlassSrgb[i % 2]), pane(static_cast<float>(i) * 8 + 4, 1, 1.2f, plaster);
+    for (int i = 0; i < 300; ++i) pane(static_cast<float>(i) * 8, 1, 1.2f, streetkit::kGlassSrgb[i % 3]), pane(static_cast<float>(i) * 8 + 4, 1, 1.2f, plaster);
     const streetkit::GlowMesh rooms = streetkit::litGlass(glazed, 0, 0);
     CHECK(rooms.indices.size() / 6 > 300 * streetkit::kLitRooms / 100 * 2 / 3 && rooms.indices.size() / 6 < 300 * streetkit::kLitRooms / 100 * 3 / 2);
     CHECK(rooms.positions == streetkit::litGlass(glazed, 0, 0).positions && std::fabs(rooms.positions[2] - streetkit::kGlassLift) < 0.001f);
+    int early = 0;   // rooms lit when the sun goes under: one here and there, and all of them once it is night
+    for (uint32_t chance = 0; chance < 16; ++chance) {
+        early += streetkit::windowStageLevel(streetkit::roomStage(chance), streetkit::nightLevel(0)) > 0.5f;
+        CHECK(streetkit::windowStageLevel(streetkit::roomStage(chance), 1) == 1);
+    }
+    CHECK(early == 1);
     glazed = {};
-    pane(0, 1, 3.7f * 40, streetkit::kGlassSrgb[1]);   // one band of glass along a tower is many rooms
+    pane(0, 1, streetkit::kRoomWidth * 40, streetkit::kGlassSrgb[1]);   // one band of glass along a tower is many rooms
     const size_t band = streetkit::litGlass(glazed, 0, 0).indices.size() / 6;
     CHECK(band > 8 && band < 32);
     glazed = {};

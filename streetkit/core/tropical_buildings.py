@@ -111,7 +111,7 @@ def draw(mesh, plan, look: Look, party, street_side) -> None:
     if isinstance(plan.special, bungalows.Bungalow):
         bungalows.draw(mesh, plan, look)
         return
-    if isinstance(plan.special, hotels.Hotel):
+    if isinstance(plan.special, (hotels.Hotel, hotels.Rooftop)):
         hotels.draw(mesh, plan, look)
         return
     if plan.style == "garden":

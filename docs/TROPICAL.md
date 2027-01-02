@@ -174,6 +174,11 @@ Hotels are drawn from these (`streetkit/core/tropical_hotels.py`):
 | `lanai=band` | the same behind solid pale parapets that run unbroken |
 | `lanai=glass` | the same behind dark glass |
 | `lanai:ends=yes` | lanais on the short walls too, which are plain otherwise, with one window a storey |
+| `lanai:ends=plain` | short walls without lanais or windows |
+| `lanai:railing` | the colour of the railings |
+| `lanai:corners` | so many metres of plain wall at each end of a wall with lanais |
+| `roof:edge:out`, `roof:edge:height`, `roof:edge:colour` | the roof reaches so many metres past the lanais, flaring out under an upright edge of that height and colour |
+| `building=rooftop`, `min_height`, `height` | a plain box on a roof, such as the housing of a lift |
 | `building:levels` | the storeys, where that makes each 2.5 to 3.4 m high; otherwise they are counted from the height |
 | `height`, `roof:height`, `roof:shape=hipped` | as they say; without `height` the lidar's, with its higher blocks |
 
@@ -184,4 +189,4 @@ railings, not planted.
 At night a stream with `litGlass` in its config lights these buildings' own panes a room at a time, and the globes of `lamp` and
 `pathlight` and the lanterns beside the bungalows' doors, each with a pool of light (`include/streetkit/night_glass.h`).
 
-The outline of a bungalow is its roof's. `lanai`, `lanai:ends`, `shaft:*` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
+The outline of a bungalow is its roof's. `lanai`, `lanai:*`, `roof:edge:*`, `building=rooftop`, `shaft:*` and the last row are not OpenStreetMap tags: keep them out of OpenStreetMap.
