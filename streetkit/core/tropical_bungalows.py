@@ -23,7 +23,7 @@ import numpy as np
 
 from . import tropical_garden as garden
 from .buildings import Builder, Look, footprint_rects, inset_ring, parse_length
-from .tropical_timber import (FASCIA_M, PANEL, QUAD, SOFFIT, TIMBER, bearing, boards, both, crossed_rail, eave_board, moved, openings, post, shingled, slab,
+from .tropical_timber import (FASCIA_M, PANEL, SOFFIT, TIMBER, bearing, boards, both, crossed_rail, eave_board, moved, openings, post, shingled, shingles, slab,
                               turned)
 
 OVERHANG_M = 0.8
@@ -199,10 +199,8 @@ def _wing(b: Builder, plan, look: Look) -> None:
     along = (q - p) / np.linalg.norm(q - p)
     deep = float(np.linalg.norm(s - p))
     inset = along * min(deep, float(np.linalg.norm(q - p)) / 2 - 0.1)
-    out = np.array([along[1], -along[0]])
-    b.face([b.p(p, eave), b.p(q, eave), b.p(r - inset, top), b.p(s + inset, top)], QUAD, look.roof, (out[0], 1.0, -out[1]))
-    b.face([b.p(s, eave), b.p(p, eave), b.p(s + inset, top)], [(0, 1, 2)], look.roof, (-along[0], 1.0, along[1]))
-    b.face([b.p(q, eave), b.p(r, eave), b.p(r - inset, top)], [(0, 1, 2)], look.roof, (along[0], 1.0, -along[1]))
+    for low, high in (((p, q), (s + inset, r - inset)), ((s, p), (s + inset, s + inset)), ((q, r), (r - inset, r - inset))):
+        shingles(b, low, high, eave, top, look)
     eave_board(b, roof, eave)
     walls = moved(roof, OVERHANG_M, OVERHANG_M)
     b.walls(walls, plan.base, eave - FASCIA_M, look.wall)

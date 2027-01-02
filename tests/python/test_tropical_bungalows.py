@@ -140,3 +140,11 @@ def test_a_house_has_two_rooms_to_a_floor_each_with_its_own_door_at_the_front():
     for low in (0.0, bungalows.FLOOR_M):
         foot = at[door & (np.abs(at[:, 1] - low) < 0.01)][:, 0]
         assert len(set(np.round(foot, 2))) == 4 and foot.min() + foot.max() == pytest.approx(13, abs=0.01)
+
+
+def test_a_roof_is_laid_in_courses_of_more_than_one_shade_up_to_its_ridge():
+    for ring, tags, top in ((box(13, 18), HOUSE, 7.15), (box(5, 14), WING, 3.6)):
+        plan, at, normal, rgb = drawn(ring, {**tags, "roof:colour": "#808080"})
+        grey = (normal[:, 1] > 0.5) & (rgb[:, 0] == rgb[:, 1]) & (rgb[:, 1] == rgb[:, 2]) & (at[:, 1] > plan.eave - 0.01)
+        assert len(np.unique(rgb[grey], axis=0)) >= 5
+        assert at[grey][:, 1].max() == pytest.approx(top) and at[grey][:, 1].min() == pytest.approx(plan.eave)

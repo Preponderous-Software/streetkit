@@ -13,11 +13,15 @@ QUAD = [(0, 1, 2), (0, 2, 3)]
 FASCIA_M = 0.28               # the board along the eave
 RAIL_M = 1.0
 POST_M = 0.2
-TIMBER = (132, 98, 84)
-PANEL = (122, 138, 132)          # behind the crossed rails
+TIMBER = (110, 90, 82)
+PANEL = (100, 114, 112)          # behind the crossed rails
 FRAME = (226, 226, 220)
-SOFFIT = (104, 86, 76)
-BOARD_M, COURSE_M = 0.42, 0.9
+SOFFIT = (92, 80, 74)
+BOARD_M = 0.42
+COURSE_M, MOST_COURSES = 0.55, 14       # a course of shingles, much taller than a real one
+PIECE_M = 6.0                 # a stretch of a course in one shade
+LAP = 0.08                    # the share of a course that lies on the next one down
+SHADES = (1.0, 0.86, 1.08, 0.93, 1.14, 0.89, 1.03)
 
 
 def bearing(value: str | None):
@@ -111,19 +115,32 @@ def boards(b: Builder, a, c, y0: float, y1: float, look: Look) -> None:
         b.wall(a, c, y0 + k * BOARD_M, y0 + k * BOARD_M + 0.03, dark, push=0.015)
 
 
+def shingles(b: Builder, low, high, y0: float, y1: float, look: Look) -> None:
+    """A slope in courses of shingles from the line `low`, which runs with the roof on its left, up to the line `high` beside it (or to a point).
+    Each stretch of a course is a shade lighter or darker than those about it."""
+    (p, q), (s, r) = np.asarray(low, float), np.asarray(high, float)
+    way = (q - p) / max(float(np.linalg.norm(q - p)), 1e-9)
+    out = np.array([way[1], -way[0]])
+    courses = min(MOST_COURSES, max(2, round(float(np.dot(out, p - s)) / COURSE_M)))
+    for k in range(courses):
+        t0, t1 = max(0.0, k - LAP) / courses, (k + 1) / courses         # each lies a little over the one below, so no gap shows where stretches meet
+        a, c, d, e = p + (s - p) * t0, q + (r - q) * t0, q + (r - q) * t1, p + (s - p) * t1
+        foot = y0 + (y1 - y0) * t0
+        pieces = max(1, round(float(np.linalg.norm(c - a)) / PIECE_M))
+        cuts = [0.0, *((j + 0.3 * (k % 3)) / pieces for j in range(1, pieces)), 1.0]
+        for j, (u0, u1) in enumerate(zip(cuts, cuts[1:])):
+            shade = SHADES[(k * 5 + j * 3 + int(abs(p[0]))) % len(SHADES)]
+            pts = [b.p(a + (c - a) * u0, foot), b.p(a + (c - a) * u1, foot),
+                   b.p(e + (d - e) * u1, y0 + (y1 - y0) * t1), b.p(e + (d - e) * u0, y0 + (y1 - y0) * t1)]
+            b.face(pts, QUAD if np.linalg.norm(d - e) > 1e-6 else [(0, 1, 2)], tuple(min(255, int(v * shade)) for v in look.roof), (out[0], 1.0, -out[1]))
+
+
 def shingled(b: Builder, rect, angle, eave: float, pitch: float, look: Look) -> None:
-    """A hipped roof over a rectangle in courses of shingles, each a shade lighter or darker than the next."""
+    """A hipped roof over a rectangle, in courses of shingles."""
     x0, y0, x1, y1 = rect
     half = min(x1 - x0, y1 - y0) / 2
-    rows = max(2, int(half / COURSE_M))
-    for k in range(rows):
-        i, j = half * k / rows, half * (k + 1) / rows
-        low = unrotate(np.array([(x0 + i, y0 + i), (x1 - i, y0 + i), (x1 - i, y1 - i), (x0 + i, y1 - i)]), angle)
-        high = unrotate(np.array([(x0 + j, y0 + j), (x1 - j, y0 + j), (x1 - j, y1 - j), (x0 + j, y1 - j)]), angle)
-        shade = tuple(min(255, int(v * (1.0 + 0.07 * ((k * 7) % 3 - 1)))) for v in look.roof)
-        for s in range(4):
-            t = (s + 1) % 4
-            out = np.array([low[t][1] - low[s][1], low[s][0] - low[t][0]])
-            out = out / max(np.linalg.norm(out), 1e-9)
-            b.face([b.p(low[s], eave + pitch * i), b.p(low[t], eave + pitch * i), b.p(high[t], eave + pitch * j), b.p(high[s], eave + pitch * j)],
-                   QUAD if np.linalg.norm(high[t] - high[s]) > 1e-6 else [(0, 1, 2)], shade, (out[0], 1.0, -out[1]))
+    low = unrotate(np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]), angle)
+    high = unrotate(np.array([(x0 + half, y0 + half), (x1 - half, y0 + half), (x1 - half, y1 - half), (x0 + half, y1 - half)]), angle)
+    for i in range(4):
+        j = (i + 1) % 4
+        shingles(b, (low[i], low[j]), (high[i], high[j]), eave, eave + pitch * half, look)
