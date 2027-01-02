@@ -40,8 +40,9 @@ The first of these that says anything decides (`streetkit/core/tropical_trees.py
 
 1. the tree's `genus`, `species` or `taxon`;
 2. its `leaf_type`: `needleleaved` is a conifer, `broadleaved` a broad tree;
-3. in the lidar, a crown narrow for its height (radius up to 0.27 of it, or 0.36 within 150 m of the sea) on a tree of
-   4.5 m or more that stands on watered ground or near the sea;
+3. in the lidar, a whole crown that is no wider than a palm's (the circle with as many cells has a radius up to 4 m) and
+   narrow for its height (up to 0.33 of it, or 0.36 within 150 m of the sea), on a tree of 4.5 m or more that stands on
+   watered ground or near the sea;
 4. without lidar, the place: three in four within 150 m of the sea, half in the gardens, none on the slopes.
 
 Without lidar only mapped trees and `natural=tree_row` lines are drawn.
@@ -56,17 +57,48 @@ three of Strata's meshes.
 | A palm further off | 84 |
 | A round broadleaf tree, for comparison | 864 |
 
+## Crowns in the lidar
+
+The top of a broad crown is dense: most pulses come back from it once, as from a roof. A rule that goes cell by cell by the share of
+split returns sees holes in such a crown, several tops, and narrow crowns round them, which look like palms. So
+(`streetkit/core/tropical_crowns.py`):
+
+1. A cell of 4 m or more outside a footprint is canopy if it has split returns itself, or if a tenth of those in the 9 by 9 cells round it
+   are split and it is rough (0.12 m off its neighbours' mean); a roof is smooth. Small holes are filled.
+2. Each cell belongs to the top a climb from it ends on. Two tops are one tree when the dip between them is less than 1 m or a
+   tenth of the lower one's height, and neither is under 0.72 of the other's.
+3. A crown more than 1.7 times as long as it is wide, or wider than 30 m, is cut across until its parts are not.
+4. A scrap at the rim of a higher, wider crown is part of it.
+
+The tree is drawn as wide as its cells are many. A mapped tree takes the crown over it. A trunk whose middle is in a road stands at the
+nearest place under the crown that is not.
+
+## Hedges
+
+Where the lidar has a strip 0.8 to 3.5 m high, up to 6 m across and at least 9 m long in the gardens, a clipped hedge is drawn
+(`streetkit/core/tropical_hedges.py`), a metre narrower than the cells it touches. It must have some split returns (a wall has none), an
+even height (0.45 m of spread a piece) and pieces that run on in one direction (scrub does not), and keep off roads and footprints.
+Parts in one line with trees over the gap between them, up to 12 m, are one hedge.
+About 12 triangles a metre.
+
 ## Broad trees
 
 The others are drawn the same way (`include/streetkit/broad_trees.h`): a trunk that forks, and a lumpy crown with leaves standing
 out of it. One in three of those under 8 m is in flower, in the colours of plumeria, bougainvillea, pink shower, poinciana or golden
-shower. Which ones, and in which colour, goes by their place: it is not surveyed. They take three meshes too.
+shower. Which ones, and in which colour, goes by their place: it is not surveyed. They take five meshes.
+
+A crown with a radius of 7.5 m or more and at least 0.6 of the height is a spreading tree, as a monkeypod (*Samanea saman*) is: a short
+trunk, long limbs and flat pads of leaves with sky between them (`include/streetkit/spreading_trees.h`). The size of each is the
+survey's; that it is a monkeypod is a guess. Staples and Elevitch describe the species' wide umbrella of a crown in *Samanea saman (rain
+tree)*, Species Profiles for Pacific Island Agroforestry (2006).
 
 | | Triangles |
 | --- | --- |
 | A broad tree within 70 m | 860 |
 | One further off | 96 |
 | The blossoms, within 150 m | 168 |
+| A spreading tree within 70 m | 1,006 |
+| One further off | 72 |
 | The balls an older Strata draws | 1,536 and a trunk |
 
 In the tile, a block after the trees says which are palms ([TILES-v2.md](TILES-v2.md)). An older reader passes over it and
@@ -93,6 +125,8 @@ without a `Climate` of its own it gets Fort Collins', which has snow.
 - Lava is a guess from the slope. A steep bank or sea wall can be taken for rock, and flat rock for sand.
 - Which trees are palms is a guess wherever the map does not say. A slender tree of another kind becomes a palm, and palms in a
   clump that the lidar sees as one wide crown become a broad tree.
+- The lidar grid has only the highest return of each cell, so a hedge that is under trees at its end stops short, and one that shows
+  only in short pieces is not found.
 - What is watered is guessed from the map: near buildings and in mapped greens, up to 90 m above the sea.
 - Orchard rows are 6 m apart so that a 2 m grid can show them, run along the longest side of the plot, and are paint,
   not shrubs.
@@ -116,6 +150,7 @@ build reads beside the sample (a way with the same id takes the place of the map
 | `building=bungalow`, `roof:shape=flat`, `roof:direction` | a covered lanai on posts; with `lanai=walled`, a dining terrace behind a low timber wall |
 | `building=*`, `lanai=round` | a tower with half-round balconies |
 | `building=hedge`, `parasol`, `lamp`, `lounger`, `cabana`, `table`, `planter` | what stands about a pool |
+| `building=bush`, `clipped`, `cycad` | what grows close together at the foot of a wall: a full ti or croton, a bush clipped round, a small feathery palm |
 | `building=bed`, `shrub`, `paving`, `pathlight` | a garden: a bed of dark mulch with an edging, a bush or a ti plant, a paved terrace, a low light beside a path |
 
 Hotels are drawn from these (`streetkit/core/tropical_hotels.py`):

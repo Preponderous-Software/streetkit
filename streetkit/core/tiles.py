@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import cyclades, tropical, tropical_buildings, tropical_hotels, tropical_trees
+from . import cyclades, tropical, tropical_buildings, tropical_hedges, tropical_hotels, tropical_planting, tropical_trees
 from .cyclades_lanes import lane_faces
 from .cyclades_terraces import Terrace, carve, floor_of
 from .area import Area, tile_north_west, tile_of
@@ -275,7 +275,7 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
     palette = [(84, 118, 62), (98, 132, 70), (74, 108, 58), (108, 136, 74), (88, 114, 70)]
     conifer_palette = [(78, 116, 66), (70, 108, 70), (86, 120, 72), (64, 104, 78), (92, 124, 70)]   # ponderosa and Douglas fir greens
     stands = Stands(osm, default_conifer=area.terrain == "mountain" and area.style != "cyclades")
-    mapped = []
+    mapped, planted = [], []
     palms = area.style == "tropical"
     if palms and lidar is None:      # the survey sees the trees of a row; without one the map's rows are planted
         for f in osm.lines:
@@ -290,9 +290,10 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
         if key is None:
             continue
         if palms:
-            height = parse_length(f.tags.get("height")) or (mapped_height(lidar, *f.point) if lidar else None)
-            tiles[key].trees.append(tropical_trees.tree(ground, *f.point, height, None, f.osm_id, f.tags))
-            mapped.append(f.point)
+            if lidar is None:
+                tiles[key].trees.append(tropical_trees.tree(ground, *f.point, parse_length(f.tags.get("height")), None, f.osm_id, f.tags))
+            else:
+                planted.append(f)
             continue
         height = parse_length(f.tags.get("height")) or (mapped_height(lidar, *f.point) if lidar else None) or (cyclades.TREE_HEIGHT if area.style == "cyclades" else 9.0)
         if stands.conifers(*np.array([[f.point[0]], [f.point[1]]]), [leaf_class(f.tags)])[0]:
@@ -322,27 +323,43 @@ def build_tiles(area: Area, osm: OsmData, dem, lidar=None, roof_colours=None, st
                     return True
             return False
 
-        built = tropical_hotels.with_edges(context.built, osm, lidar)
+        roofs = tropical_planting.Roofs(lidar, [clean_ring(f.rings[0]) for f in context.footprints()]) if palms else context.built
+        built = tropical_hotels.with_edges(roofs, osm, lidar)
         if area.rock_surface:   # what stands on a rock is the rock, not a tree
             rocks = Rocks(osm, lidar)
             for tile in tiles.values():
                 tile.rocks = rocks
             walls = built
             built = lambda e, n: walls(e, n) | (rocks.at(e, n) > 0)
+        if palms:
+            stats.update(_plant(tiles, area, lidar, ground, planted, built, on_road, dem, datum, np.array((ox, on)), keys))
+            return tiles, datum
         found = [(e, n, height, crown) for e, n, height, crown in treetops(lidar, built)
                  if not on_road(e, n) and not any(np.hypot(e - me, n - mn) < 4 for me, mn in near_mapped.near(e, n))
                  and _inside(e, n, area, keys) is not None]
         conifer = stands.conifers([t[0] for t in found], [t[1] for t in found])
         for (e, n, height, crown), is_conifer in zip(found, conifer):
-            if palms:
-                tiles[_inside(e, n, area, keys)].trees.append(tropical_trees.tree(ground, e, n, height, crown, f"{e:.0f},{n:.0f}"))
-                continue
             tree = (e, n, height, pick(palette, f"{e:.0f},{n:.0f}"), crown)
             if is_conifer:
                 tree = (e, n, height, pick(conifer_palette, f"{e:.0f},{n:.0f}"), min(crown, height * CONIFER_CROWN), True)
             tiles[_inside(e, n, area, keys)].trees.append(tree)
         stats["trees from lidar"] = len(found)
     return tiles, datum
+
+
+def _plant(tiles: dict, area: Area, lidar, ground, mapped: list, built, on_road, dem, datum: float, origin: np.ndarray, keys: set) -> dict:
+    """A tropical area's trees and hedges, from the survey. Returns how many."""
+    trees = tropical_planting.trees(ground, lidar, mapped, built, on_road)
+    for tree in trees:
+        key = _inside(tree[0], tree[1], area, keys)
+        if key is not None:
+            tiles[key].trees.append(tree)
+    hedges = tropical_planting.hedges(ground, lidar, built, on_road)
+    for hedge in hedges:
+        key = _inside(hedge.east, hedge.north, area, keys)
+        if key is not None:
+            tropical_hedges.draw(tiles[key].meshes["buildings"], hedge, origin, lambda east, north: dem.height(east, north) - datum)
+    return {"trees from lidar": len(trees) - len(mapped), "pieces of hedge": len(hedges)}
 
 
 def _place_terraces(tiles: dict, area: Area, buildings: list, dem, datum: float) -> None:
