@@ -24,6 +24,7 @@
 #include "palms.h"
 #include "streaming.h"
 #include "strata/strata.h"
+#include "surface_grain.h"
 #include "terrain_mesh.h"
 #include "tile.h"
 #include "tree_items.h"
@@ -127,6 +128,7 @@ public:
         meshCount_ = 0;
         blocked_ = refused_ = false;
         textures_ = NightTextures{};
+        grain_ = SurfaceGrain{};
         holidayTexture_ = 0;
         treeTile_.reset();
         standBigTree();
@@ -303,9 +305,14 @@ private:
     // Strata says so when its meshes are all used (the host may have some the stream does not count).
     static bool isMeshLimit() { return std::strstr(strata_last_error(), "STRATA_MAX_MESHES") != nullptr; }
 
-    bool add(const StrataMesh& mesh, Loaded& l) {
+    // `picture`: a texture laid over the mesh by `uvs`, or 0.
+    bool add(const StrataMesh& mesh, Loaded& l, uint32_t picture = 0, const std::vector<float>* uvs = nullptr) {
         uint32_t id = 0;
-        const StrataStatus st = strata_add_mesh(engine_, &mesh, &id);
+        StrataTexturedMesh textured{};
+        textured.mesh = mesh;
+        textured.texture = picture;
+        if (picture) textured.uvs = uvs->data();
+        const StrataStatus st = picture ? strata_add_textured_mesh(engine_, &textured, &id) : strata_add_mesh(engine_, &mesh, &id);
         if (st != STRATA_OK) {
             refused_ = isMeshLimit();
             if (!refused_) check(st, "mesh");
@@ -317,7 +324,16 @@ private:
         return true;
     }
 
-    bool addTerrain(const TerrainData& d, Loaded& l) {
+    // Whether this tile's surfaces get grain. Without its pictures the ground is drawn plain.
+    bool grained() {
+        if (!config_.surfaceGrain) return false;
+        if (!grain_.created()) grain_.create(engine_);
+        return grain_.created();
+    }
+
+    bool addTerrain(TerrainData d, Loaded& l, float ox, float oz, bool grain) {
+        std::vector<float> uvs;
+        if (grain) uvs = layGrain(kGroundGrain, d.pos, d.col, ox, oz);
         StrataMesh mesh{};
         mesh.positions = d.pos.data();
         mesh.normals = d.nrm.data();
@@ -325,7 +341,7 @@ private:
         mesh.indices = d.idx.data();
         mesh.vertex_count = static_cast<int32_t>(d.pos.size() / 3);
         mesh.index_count = static_cast<int32_t>(d.idx.size());
-        return add(mesh, l);
+        return add(mesh, l, grain ? grain_.ground : 0, &uvs);
     }
 
     // A second, coarser ground for a tile, where the config asks for one and there is a mesh to spare.
@@ -527,6 +543,9 @@ private:
             }
             if (m.kind != kMeshSkirt) paintGround(&col[i * 3], surfaceOf(m.kind), pos[i * 3], pos[i * 3 + 2], nrm[i * 3 + 1], look);
         }
+        const bool grain = (m.kind == kMeshRoads || m.kind == kMeshPaths) && grained();
+        std::vector<float> uvs;
+        if (grain) uvs = layGrain(kRoadGrain, pos, col, ox, oz);
         StrataMesh mesh{};
         mesh.positions = pos.data();
         mesh.normals = nrm.data();
@@ -534,7 +553,7 @@ private:
         mesh.indices = m.indices.data();
         mesh.vertex_count = static_cast<int32_t>(count);
         mesh.index_count = static_cast<int32_t>(m.indices.size());
-        return add(mesh, l);
+        return add(mesh, l, grain ? grain_.road : 0, &uvs);
     }
 
     // Uploads the next mesh of the tile, or the next piece of it when it is big and there are meshes to spare.
@@ -572,7 +591,7 @@ private:
             break;
         case Pending::TerrainUpload:
             spent = &times_.terrain;
-            ok = addTerrain(p.terrain, p.l);
+            ok = addTerrain(std::move(p.terrain), p.l, p.ox, p.oz, grained());
             p.terrain = TerrainData{};
             if (++p.band + 1 < p.rows.size()) p.stage = Pending::Terrain;   // the next band
             else p.stage = wantsCoarse(p.l.tile) ? Pending::CoarseTerrain : afterTerrain(p);
@@ -580,7 +599,7 @@ private:
         case Pending::CoarseTerrain: {
             spent = &times_.terrain;
             std::vector<uint32_t> ground = p.l.ids;
-            ok = addTerrain(buildCoarseTerrain(p.l.tile, linear_, p.ox, p.oz, p.look), p.l);
+            ok = addTerrain(buildCoarseTerrain(p.l.tile, linear_, p.ox, p.oz, p.look), p.l, p.ox, p.oz, false);   // too far off to show any
             if (ok) p.l.ground = std::move(ground), p.l.coarse = p.l.ids.back(), p.l.far = true, showGround(p.l, false);
             p.stage = afterTerrain(p);
             break;
@@ -853,6 +872,7 @@ private:
     std::set<TileKey> stale_;   // loaded tiles painted for an older look
     std::vector<Lamp> lamps_;
     NightTextures textures_;
+    SurfaceGrain grain_;
     uint32_t holidayTexture_ = 0;
     HolidayPlan holiday_;
     uint32_t holidayVersion_ = 0;

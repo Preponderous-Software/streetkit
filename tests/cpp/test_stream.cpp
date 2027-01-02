@@ -557,6 +557,44 @@ void testSpreadingTreeShape() {
     }
 }
 
+// The grain keeps the mean colour of what it lies on, repeats without a seam and is the same each time.
+void testGrainPicture() {
+    for (const GrainKind& kind : {kGroundGrain, kRoadGrain}) {
+        const std::vector<uint8_t> picture = grainPicture(kind);
+        const size_t n = static_cast<size_t>(kind.texels);
+        CHECK(picture.size() == n * n * 4 && picture == grainPicture(kind));
+        double mean = 0, inside = 0, seam = 0;
+        for (size_t y = 0; y < n; ++y)
+            for (size_t x = 0; x < n; ++x) {
+                const int v = picture[(y * n + x) * 4], next = picture[(y * n + (x + 1) % n) * 4];
+                mean += v / 255.0;
+                (x + 1 < n ? inside : seam) += std::abs(v - next);
+            }
+        mean /= static_cast<double>(n * n);
+        CHECK(std::fabs(mean - static_cast<double>(kGrainMean)) < 0.005);
+        CHECK(seam / static_cast<double>(n) < 1.3 * inside / static_cast<double>(n * (n - 1)));
+        CHECK(std::fmod(500.0f, kind.metres) == 0);
+    }
+    std::vector<float> colours = {0.3f, 0.3f, 0.3f};
+    const std::vector<float> uvs = layGrain(kGroundGrain, {102, 5, 208}, colours, 100, 200);
+    CHECK(uvs.size() == 2 && uvs[0] == 0.5f && uvs[1] == 2.0f && std::fabs(colours[0] * kGrainMean - 0.3f) < 1e-6f);
+}
+
+// With grain a tile takes as many meshes as without, and still draws.
+void testGrainedStream(StrataEngine* e) {
+    World w;
+    StreamConfig grained = config(60);
+    grained.surfaceGrain = true;
+    int meshes = 0;
+    for (const StreamConfig& c : {config(60), grained}) {
+        Stream s(e, w.manifest, kStart, c, w.source());
+        CHECK(s.update(95, 50, 2, 0) && s.tileCount() == 2);
+        CHECK(frame(e).size() > 0);
+        if (meshes) CHECK(s.meshes() == meshes);
+        meshes = s.meshes();
+    }
+}
+
 // Broad evergreens are five instanced meshes however many there are, beside the palms' three.
 void testBroadTrees(StrataEngine* e) {
     World w;
@@ -1052,6 +1090,7 @@ int main() {
     testPalmShape();
     testBroadTreeShape();
     testSpreadingTreeShape();
+    testGrainPicture();
     testPlantLook();
     bool have = false;
     {
@@ -1080,6 +1119,7 @@ int main() {
     group(testBandsDraw);
     group(testMaxLoads);
     group(testAbandon);
+    group(testGrainedStream);
     group(testTrees);
     group(testPalms);
     group(testBroadTrees);

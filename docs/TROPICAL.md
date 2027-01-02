@@ -107,6 +107,13 @@ draws round trees.
 Strata draws every copy of an instanced mesh whether it is in view or not, and again for each layer of shadow. `Stream::lookTowards`
 tells the stream which way the viewer looks, and the far palms and trees out of view are then left out.
 
+## Grain
+
+With `StreamConfig::surfaceGrain` the ground, the roads and the paths near the viewer are multiplied by a small grey picture
+(`include/streetkit/surface_grain.h`): clumps of blades, grains of sand, the stones in asphalt. It is made by arithmetic when the first
+tile loads, takes about 1.8 MB with its mipmaps, and adds two numbers to each vertex but no mesh. Its mean is taken back out of the
+colours under it, so from further off a surface looks as it does without. It is off unless an app asks for it, and only `Stream` knows it.
+
 ## The sea past the map
 
 `include/streetkit/tropical.h` has the colour the tiles' sea ends in. An app that lays a flat sheet of it to the horizon should put
